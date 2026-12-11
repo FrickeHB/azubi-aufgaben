@@ -48,7 +48,7 @@ Platzhalter in `<spitzen Klammern>` beim Start eines neuen Projekts ersetzen.
 
 ## Sicherung und Abgleich (GitHub als Speicher)
 
-- Die Daten gehen automatisch in ein **privates** Daten-Repo (`<owner>/fricke-azubi-daten`, Besitzer noch offen), über die GitHub Git-Data-API (Blobs, Tree, Commit, Ref).
+- Die Daten gehen automatisch in ein **privates** Daten-Repo (`FrickeHB/fricke-azubi-daten`, dazu `FrickeHB/fricke-azubi-status` und `FrickeHB/fricke-azubi-admin`; App-Repo `FrickeHB/azubi-aufgaben`, live unter https://frickehb.github.io/azubi-aufgaben/), über die GitHub Git-Data-API (Blobs, Tree, Commit, Ref).
 - Token nur im Browser des Geräts (localStorage), nie im Code, nie im Chat.
 - Ablauf: Änderung, `markDirty()`, kurz warten, `up()`. Zusätzlich `check()` beim Start, bei `online`, bei `visibilitychange` und alle paar Minuten.
 - Konflikterkennung über den Git-Hash der Hauptdatei (`daten.json`), nicht über den Commit. Bei Abweichung Banner mit Wahl „GitHub-Stand übernehmen“ / „Gerät hochladen“.
