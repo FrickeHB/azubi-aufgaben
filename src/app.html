@@ -528,15 +528,18 @@ function rLogin() {
   $('#v-login').innerHTML = `<div class="karte"><h2>${e ? 'Ausbilder-Konto einrichten' : 'Anmelden'}</h2>
     ${e ? `<p class="hinweis">Einmalig: Den Einrichtungscode findest du auf dem Server in <code>data/einrichtungscode.txt</code>.</p>
       <label class="feld" for="l-code">Einrichtungscode</label><input id="l-code" autocomplete="off" autocapitalize="off">` : ''}
-    <label class="feld" for="l-name">Benutzername</label><input id="l-name" autocomplete="username" autocapitalize="off" autocorrect="off">
+    <label class="feld" for="l-name">${e ? 'Benutzername' : 'Name'}</label>${!e && S.benutzerListe?.length
+      ? `<select id="l-name">${S.benutzerListe.map(u => `<option value="${esc(u.benutzer)}" ${u.benutzer === LS.get('letzter_benutzer') ? 'selected' : ''}>${esc(u.anzeige)}</option>`).join('')}</select>`
+      : `<input id="l-name" autocomplete="username" autocapitalize="off" autocorrect="off">`}
     <label class="feld" for="l-pw">Passwort</label><input id="l-pw" type="password" autocomplete="${e ? 'new-password' : 'current-password'}">
     ${e ? `<label class="feld" for="l-pw2">Passwort wiederholen</label><input id="l-pw2" type="password" autocomplete="new-password">
       <p class="hinweis">Mindestens 10 Zeichen. Das Ausbilder-Passwort schützt auch die Krankmeldungen.</p>` : ''}
     <button class="haupt" data-act="${e ? 'einrichten' : 'login'}" style="width:100%;margin-top:12px">${e ? 'Konto anlegen und anmelden' : 'Anmelden'}</button>
     <p id="l-fehler" style="color:var(--rot-dunkel)"></p></div>`;
-  if (S.einrichtung === undefined) { // einmal nachfragen, ob der Server noch eingerichtet werden muss
+  if (S.einrichtung === undefined) { // einmal nachfragen: Einrichtung offen? Welche Konten gibt es (Dropdown)?
     S.einrichtung = false;
     API.req('GET', '/api/gesund').then(g => { if (g.einrichtung) { S.einrichtung = true; if (S.view === 'login') rLogin(); } }).catch(() => {});
+    API.req('GET', '/api/benutzer').then(l => { S.benutzerListe = l; if (S.view === 'login' && !S.einrichtung) rLogin(); }).catch(() => {});
   }
 }
 async function anmelden(pfad, body) {
@@ -544,7 +547,7 @@ async function anmelden(pfad, body) {
   try {
     const r = await API.req('POST', pfad, body);
     await zuruecksetzen();
-    LS.set('sitzung', r.token); LS.set('konto', JSON.stringify(r.konto));
+    LS.set('sitzung', r.token); LS.set('konto', JSON.stringify(r.konto)); LS.set('letzter_benutzer', r.konto.benutzer);
     S.einrichtung = undefined; S.view = 'heute'; $('#banner').innerHTML = '';
     render(); await Sync.lauf();
   } catch (e) { f.textContent = e.message; }

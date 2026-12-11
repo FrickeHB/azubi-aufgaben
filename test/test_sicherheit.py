@@ -12,6 +12,10 @@ ok(api('PUT', '/api/daten', {'daten': s['daten'], 'version': s['version']}, t_be
 ok(api('POST', '/api/konto', {'benutzer': 'hacker', 'passwort': 'hacker-passwort', 'azubiId': 'a1'}, t_ben)[0] == 403, 'Azubi darf keine Konten anlegen')
 ok(api('POST', '/api/konto-loeschen', {'id': 'x'}, t_ben)[0] == 403, 'Azubi darf keine Konten löschen')
 
+# Benutzerliste fürs Dropdown: nur Name und Anzeige, keine IDs oder Hashes
+s, l, _ = api('GET', '/api/benutzer')
+ok(s == 200 and all(set(x) == {'benutzer', 'anzeige'} for x in l) and len(l) == 4, 'Benutzerliste enthält nur Name und Anzeige')
+
 # CORS nur für die eigene Website
 _, _, h = api('GET', '/api/gesund', origin='http://localhost:8765')
 ok(h.get('Access-Control-Allow-Origin') == 'http://localhost:8765', 'eigene Website darf zugreifen')
