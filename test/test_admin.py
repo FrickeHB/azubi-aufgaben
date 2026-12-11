@@ -1,79 +1,86 @@
-# Admin-Portal: Azubis anlegen, Aufgaben anlegen/bearbeiten, Wochenplan, Upload nach GitHub
-import json
+# Admin-Portal: Azubis mit Konten anlegen, Aufgaben, Wochenplan, Konto sperren und Passwort zurücksetzen
 from playwright.sync_api import sync_playwright
 from hilfe import *
 
-reset()
+t_admin = einrichten()
 with sync_playwright() as pw:
     b = pw.chromium.launch()
-    p = seite(b, 'admin')
+    p = admin_seite(b)
     warte_sync(p)
 
-    # Azubis anlegen
+    # Azubis mit Konten anlegen
     p.click('nav [data-v=azubis]')
-    for name in ['Anna Test', 'Ben Beispiel', 'Cem Muster']:
-        p.click('#v-azubis button.haupt'); p.fill('#z-name', name); p.click('#dlg [data-x=ok]')
-    ok(p.locator('#v-azubis .eintrag').count() == 3, '3 Azubis angelegt')
-    p.click('#v-azubis [data-act=hoch][data-i="2"]')  # Cem nach oben auf Platz 2
-    namen = p.locator('#v-azubis .eintrag b').all_inner_texts()
-    ok(namen == ['Anna Test', 'Cem Muster', 'Ben Beispiel'], 'Reihenfolge änderbar: ' + str(namen))
+    for name, pwort in [('Anna Test', 'anna-passwort'), ('Ben Beispiel', 'ben-passwort'), ('Cem Muster', 'cem-passwort')]:
+        p.click('#v-azubis button.haupt:has-text("Azubi")'); p.fill('#z-name', name)
+        p.fill('#z-pw', pwort); p.click('#dlg [data-x=ok]')
+        p.wait_for_selector('#dlg', state='hidden')
+    ok(p.locator('#v-azubis .liste .eintrag').count() == 3, '3 Azubis angelegt')
+    ok('Anmeldename: anna.test' in p.inner_text('#v-azubis'), 'Anmeldename aus dem Namen vorgeschlagen')
+    s = stand(t_admin)
+    ok(sorted(k['benutzer'] for k in s['konten']) == ['anna.test', 'ausbilder', 'ben.beispiel', 'cem.muster'], 'Konten auf dem Server')
+    ok(api('POST', '/api/login', {'benutzer': 'ben.beispiel', 'passwort': 'ben-passwort'})[0] == 200, 'Ben kann sich anmelden')
 
-    # Leerer Titel wird abgelehnt
+    # Fehler: Startpasswort zu kurz, doppelter Name
+    p.click('#v-azubis button.haupt:has-text("Azubi")'); p.fill('#z-name', 'Dora'); p.fill('#z-pw', 'kurz'); p.click('#dlg [data-x=ok]')
+    ok('8 Zeichen' in p.inner_text('#z-fehler'), 'zu kurzes Startpasswort abgelehnt')
+    p.fill('#z-benutzer', 'anna.test'); p.fill('#z-pw', 'dora-passwort'); p.click('#dlg [data-x=ok]')
+    p.wait_for_function("document.querySelector('#z-fehler').textContent.includes('vergeben')")
+    ok(True, 'doppelter Anmeldename abgelehnt')
+    p.fill('#z-benutzer', 'dora'); p.click('#dlg [data-x=ok]')
+    p.wait_for_selector('#dlg', state='hidden')
+    ok(len([a for a in stand(t_admin)['daten']['azubis'] if a['name'] == 'Dora']) == 1, 'nach Fehler kein doppelter Azubi')
+
+    p.click('#v-azubis [data-act=hoch][data-i="2"]')
+    namen = p.locator('#v-azubis .liste .eintrag b').all_inner_texts()[:4]
+    ok(namen == ['Anna Test', 'Cem Muster', 'Ben Beispiel', 'Dora'], 'Reihenfolge änderbar: ' + str(namen))
+
+    # Aufgaben
     p.click('nav [data-v=aufgaben]')
     p.click('#v-aufgaben button.haupt'); p.click('#dlg [data-x=ok]')
     ok('Titel' in p.inner_text('#a-fehler'), 'Aufgabe ohne Titel abgelehnt')
-    # Tägliche Aufgabe, alle Tage, Ben zugewiesen
     p.fill('#a-titel', 'Müll entsorgen'); p.fill('#a-beschr', 'Container hinten am Tor')
     for t in ['Sa', 'So']:
         p.click(f'#dlg .chips label:text-is("{t}")')
-    p.select_option('#a-zust', label='Ben Beispiel')
-    p.click('#dlg [data-x=ok]')
-    # Einmalige Aufgabe für heute
+    p.select_option('#a-zust', label='Ben Beispiel'); p.click('#dlg [data-x=ok]')
     p.click('#v-aufgaben button.haupt'); p.fill('#a-titel', 'Ölwanne reinigen')
-    p.click('#dlg label:has-text("Einmalig")')
-    ok(p.is_visible('#a-datum') and not p.is_visible('#a-tage-box'), 'Einmalig zeigt Datum statt Wochentage')
-    p.fill('#a-datum', heute())
-    p.click('#dlg [data-x=ok]')
+    p.click('#dlg label:has-text("Einmalig")'); p.fill('#a-datum', heute()); p.click('#dlg [data-x=ok]')
     ok(p.locator('#v-aufgaben .eintrag').count() == 2, '2 Aufgaben in der Liste')
 
-    # Bearbeiten
-    p.click('#v-aufgaben .eintrag:has-text("Müll") button')
-    p.fill('#a-titel', 'Müll entsorgen (Restmüll)'); p.click('#dlg [data-x=ok]')
-    ok('Restmüll' in p.inner_text('#v-aufgaben'), 'Aufgabe bearbeitet')
-
-    # Wochenplan: automatisch Anna diese Woche, nächste Woche Ben fest eintragen
+    # Wochenplan
     p.click('nav [data-v=plan]')
-    sel = p.locator('#v-plan select').nth(1)
-    ok('Anna Test' in sel.locator('option').first.inner_text(), 'Diese Woche automatisch Anna')
-    ok('Cem Muster' in p.locator('#v-plan select').nth(2).locator('option').first.inner_text(), 'Nächste Woche automatisch Cem')
+    ok('Anna Test' in p.locator('#v-plan select').nth(1).locator('option').first.inner_text(), 'Diese Woche automatisch Anna')
     p.locator('#v-plan select').nth(2).select_option(label='Ben Beispiel')
-
-    warte_sync(p)
-    p.wait_for_function("document.querySelector('#sync').className === 'ok'")
-    d = json.loads(zustand()['test/daten']['daten.json'])
-    ok([a['name'] for a in d['azubis']] == ['Anna Test', 'Cem Muster', 'Ben Beispiel'], 'Azubis in daten.json')
-    ok(len(d['aufgaben']) == 2 and d['aufgaben'][0]['tage'] == [1, 2, 3, 4, 5, 6, 7], 'Aufgaben mit Tagen in daten.json')
-    ok(d['aufgaben'][0]['zustaendig'] == d['azubis'][2]['id'], 'Zuständigkeit gespeichert')
-    ok(len(d['wochen']) == 1 and list(d['wochen'].values())[0] == d['azubis'][2]['id'], 'Wochen-Ausnahme gespeichert')
-
-    # Heute-Ansicht
+    warte_ok(p)
+    d = stand(t_admin)['daten']
+    ok([a['name'] for a in d['azubis']] == ['Anna Test', 'Cem Muster', 'Ben Beispiel', 'Dora'], 'Azubis auf dem Server')
+    ok(len(d['aufgaben']) == 2 and d['aufgaben'][0]['tage'] == ALLE_TAGE, 'Aufgaben auf dem Server')
+    ok(len(d['wochen']) == 1, 'Wochen-Ausnahme gespeichert')
     p.click('nav [data-v=heute]')
     ok('Anna Test' in p.inner_text('.verantwortlich') and '0 von 2' in p.inner_text('.verantwortlich'), 'Heute: Anna, 0 von 2')
-    ok('Ben Beispiel' in p.inner_text('#v-heute'), 'Zuständiger wird angezeigt')
-    p.screenshot(path='test/out/admin-heute.png', full_page=True)
-    p.click('nav [data-v=aufgaben]'); p.screenshot(path='test/out/admin-aufgaben.png', full_page=True)
-    p.click('nav [data-v=plan]'); p.screenshot(path='test/out/admin-plan.png', full_page=True)
-
-    # Nach Neuladen bleibt alles da (IndexedDB) und Admin kann nicht abhaken
-    p.reload(); warte_sync(p)
     p.click('#v-heute .task >> nth=0')
-    ok(not p.is_visible('#dlg'), 'Admin kann nicht abhaken')
+    ok(not p.is_visible('#dlg'), 'Ausbilder kann nicht abhaken')
+    p.screenshot(path='test/out/admin-heute.png', full_page=True)
 
-    # Löschen mit Rückfrage
-    p.click('nav [data-v=aufgaben]')
-    p.click('#v-aufgaben .eintrag:has-text("Ölwanne") button')
-    p.click('#dlg [data-x=del]'); p.click('#dlg [data-x="1"]')
-    ok(p.locator('#v-aufgaben .eintrag').count() == 1, 'Aufgabe gelöscht')
-    ok(not p.fehler, 'keine JS-Fehler ' + ' | '.join(p.fehler))
+    # Ben angemeldet, dann sperrt der Ausbilder das Konto
+    ben = azubi_seite(b, 'a2')
+    warte_sync(ben)
+    ok(ben.locator('nav button').count() == 3, 'Azubi hat 3 Reiter')
+    p.click('nav [data-v=azubis]'); p.click('#v-azubis .eintrag:has-text("Ben Beispiel") [data-act=azubi]')
+    p.uncheck('#z-login'); p.click('#dlg [data-x=ok]'); p.wait_for_selector('#dlg', state='hidden')
+    ok('gesperrt' in p.inner_text('#v-azubis .eintrag:has-text("Ben Beispiel")'), 'Konto als gesperrt angezeigt')
+    ben.click('#sync'); ben.wait_for_selector('#l-name')
+    ok('neu anmelden' in ben.inner_text('#banner'), 'gesperrtes Konto wird sofort abgemeldet')
+    ok(api('POST', '/api/login', {'benutzer': 'ben.beispiel', 'passwort': 'ben-passwort'})[0] == 403, 'gesperrtes Konto kann sich nicht anmelden')
+    # Entsperren mit neuem Passwort
+    p.click('#v-azubis .eintrag:has-text("Ben Beispiel") [data-act=azubi]')
+    p.check('#z-login'); p.fill('#z-pw', 'ben-neu-1234'); p.click('#dlg [data-x=ok]'); p.wait_for_selector('#dlg', state='hidden')
+    ok(api('POST', '/api/login', {'benutzer': 'ben.beispiel', 'passwort': 'ben-neu-1234'})[0] == 200, 'Passwort zurückgesetzt und entsperrt')
+
+    # Azubi löschen löscht Konto
+    p.click('#v-azubis .eintrag:has-text("Dora") [data-act=azubi]'); p.click('#dlg [data-x=del]'); p.click('#dlg [data-x="1"]')
+    p.wait_for_timeout(800)
+    ok('dora' not in [k['benutzer'] for k in stand(t_admin)['konten']], 'Konto mit Azubi gelöscht')
+    for x in (p, ben):
+        ok(not x.fehler, 'keine JS-Fehler ' + ' | '.join(x.fehler))
     b.close()
 ende()

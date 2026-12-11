@@ -1,27 +1,46 @@
-# Baut die App, startet Mock und Webserver frisch und führt alle Tests aus. Aufruf: python test/alle.py
-import os, subprocess, sys, time, pathlib, urllib.request
+# Baut die App, startet Webserver und für jeden Test einen frischen API-Server mit leerer Datenbank.
+# Aufruf: python test/alle.py [name-teil]
+import os, subprocess, sys, time, pathlib, shutil, urllib.request
 
 WURZEL = pathlib.Path(__file__).resolve().parent.parent
 os.chdir(WURZEL)
-(WURZEL / 'test' / 'out').mkdir(parents=True, exist_ok=True)
-subprocess.run(['node', 'src/build.js'], check=True, env={**os.environ, 'OUT_DIR': 'test/out/site'})
+OUT = WURZEL / 'test' / 'out'
+OUT.mkdir(parents=True, exist_ok=True)
+subprocess.run(['node', 'src/build.js'], check=True, env={**os.environ, 'OUT_DIR': 'test/out/site', 'API_URL': 'http://localhost:8790'})
 
-mock = subprocess.Popen(['node', 'test/ghmock.js'], stdout=subprocess.DEVNULL)
+
+def warten(url):
+    for _ in range(100):
+        try:
+            urllib.request.urlopen(url); return
+        except Exception:
+            time.sleep(0.1)
+    raise SystemExit('nicht erreichbar: ' + url)
+
+
 web = subprocess.Popen([sys.executable, '-m', 'http.server', '8765', '-d', 'test/out/site'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
-    for url in ('http://localhost:9099/_state', 'http://localhost:8765/'):
-        for _ in range(50):
-            try:
-                urllib.request.urlopen(url); break
-            except Exception:
-                time.sleep(0.1)
+    warten('http://localhost:8765/')
     fehler = []
+    filter_ = sys.argv[1] if len(sys.argv) > 1 else ''
     for t in sorted(WURZEL.glob('test/test_*.py')):
-        print(f'== {t.name}', flush=True)
-        r = subprocess.run([sys.executable, str(t)], cwd=WURZEL, env={**os.environ, 'PYTHONPATH': str(WURZEL / 'test'), 'PYTHONIOENCODING': 'utf-8'})
-        if r.returncode:
-            fehler.append(t.name)
+        if filter_ not in t.name:
+            continue
+        dbdir = OUT / 'db'
+        shutil.rmtree(dbdir, ignore_errors=True)
+        env = {**os.environ, 'PORT': '8790', 'DB': str(dbdir / 'azubi.db'), 'ORIGINS': 'http://localhost:8765'}
+        log = open(OUT / f'server-{t.stem}.log', 'w')
+        server = subprocess.Popen(['node', '--disable-warning=ExperimentalWarning', 'server/server.js'], env=env, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            warten('http://localhost:8790/api/gesund')
+            print(f'== {t.name}', flush=True)
+            r = subprocess.run([sys.executable, str(t)], cwd=WURZEL,
+                               env={**os.environ, 'PYTHONPATH': str(WURZEL / 'test'), 'PYTHONIOENCODING': 'utf-8', 'AZUBI_DBDIR': str(dbdir)})
+            if r.returncode:
+                fehler.append(t.name)
+        finally:
+            server.terminate(); server.wait(); log.close()
     print('FEHLER in ' + ', '.join(fehler) if fehler else 'ALLES OK')
     sys.exit(1 if fehler else 0)
 finally:
-    mock.terminate(); web.terminate()
+    web.terminate()

@@ -1,105 +1,82 @@
 # Hinweise für Claude
 
-Vorlage für eine Tablet-/PC-Web-App ohne eigenen Server, abgeleitet aus der Leihwagen-App.
-Platzhalter in `<spitzen Klammern>` beim Start eines neuen Projekts ersetzen.
+Web-App mit kleinem eigenen API-Server, abgeleitet aus der Vorlage der Leihwagen-App.
 
 ## Projekt
 
 - App: „Azubi-Aufgaben“ für Fricke Nutzfahrzeuge Service GmbH, Standort Bremen. Azubis erledigen wiederkehrende Aufgaben (Müll, Werkstatt aufräumen …) und einmalige Tagesaufgaben.
-- Rollen per `localStorage.rolle`: `admin` (Ausbilder, privates Handy: Azubis, Aufgaben, Wochenplan, Verlauf), `tablet` (Werkstatt-Tablet, darf abhaken), `handy` (Azubi-Handy, `localStorage.ich` = Azubi-ID; abhaken nur, wenn dieser Azubi Wochenverantwortlicher ist).
-- Nur der Wochenverantwortliche hakt ab, mit Auswahl „erledigt von“ und automatischer Uhrzeit. Admin sieht nur, hakt nicht ab.
-- Wochenverantwortlicher: automatisch reihum (Reihenfolge der Azubi-Liste, ab `rotation.start`), Admin kann einzelne Wochen fest setzen (`wochen[Montag] = azubiId`).
-- Fricke-IT-Regeln (`../Wareneinkauf Anlayse/FRICKE-IT-REGELN.md`) gelten für den Büro-PC. Diese App läuft auf Handys/Tablet, nutzt aber trotzdem: alles eingebettet, kein CDN, Sicherung als `.txt`-Download und Upload über `<input type=file>`.
+- Jeder nutzt sein eigenes Handy mit eigenem Konto (Benutzername und Passwort). Rollen: `admin` (Ausbilder: Azubis und Konten, Aufgaben, Wochenplan, Verlauf, Abwesenheiten, Krankmeldungen) und `azubi`. Kein Werkstatt-Tablet.
+- Nur der Wochenverantwortliche hakt ab, an seinem eigenen Handy, mit Auswahl „erledigt von“ und automatischer Uhrzeit. Der Server prüft das. Der Ausbilder sieht nur, hakt nicht ab.
+- Wochenverantwortlicher: automatisch reihum (Reihenfolge der Azubi-Liste, ab `rotation.start`), Ausbilder kann einzelne Wochen fest setzen (`wochen[Montag] = azubiId`). Die Regel steht zweimal im Code (App und `server.js`), beide gleich halten.
+- Fricke-IT-Regeln (`../Wareneinkauf Anlayse/FRICKE-IT-REGELN.md`) gelten für den Büro-PC. Diese App läuft auf Handys, nutzt aber trotzdem: alles eingebettet, kein CDN, Sicherung als `.txt`-Download und Upload über `<input type=file>`.
 - UI-Texte auf Deutsch. Code-Kommentare auf Deutsch, kurz.
 
-## Grundprinzip
+## Aufbau
 
-- Kein eigener Server, keine Datenbank im Netz, kein Framework, kein npm-Build.
-- Eine einzige HTML-Datei `src/app.html` mit eingebettetem CSS und JavaScript (Vanilla JS, ES2020, async/await).
-- Externe Bibliotheken nur als Datei im Repo (z.B. `src/jspdf.umd.min.js`), beim Build eingebettet. Keine CDNs: die App muss offline laufen.
-- Bilder für PDFs (Briefkopf, Logos) liegen in `src/assets/` und werden als Base64 eingesetzt.
+- **Website** (GitHub Pages, Repo `FrickeHB/azubi-aufgaben`, öffentlich): https://frickehb.github.io/azubi-aufgaben/
+  - Eine einzige HTML-Datei `src/app.html` mit eingebettetem CSS und JavaScript (Vanilla JS, ES2020, async/await), kein Framework, kein npm-Build.
+- **API-Server** (`server/server.js`, Node.js ab 22 mit eingebautem `node:sqlite`, ohne npm-Pakete) läuft als Docker-Container auf dem T740 des Nutzers.
+  - Öffentlich erreichbar nur über Tailscale Funnel: `https://t740.tail5cd909.ts.net` (beim Build als `%%API%%` eingesetzt, zum Testen `localStorage.api`).
+  - Container `azubi-server`, nur an `127.0.0.1:8790` gebunden; `server/compose.yml`, Daten in `server/data/` (SQLite, tägliche Sicherung `data/sicherung/`, 30 Stück).
+  - CORS nur für die Origins in `ORIGINS` (Standard `https://frickehb.github.io`).
+- Die privaten GitHub-Repos `FrickeHB/fricke-azubi-daten`, `-status`, `-admin` stammen aus der früheren GitHub-Speicherung und werden derzeit nicht benutzt (Nutzer will sie behalten).
 
-## Build und Veröffentlichung
+## Server und Konten
 
-- `OUT_DIR=_site node src/build.js` baut nach `_site/`:
-  - `index.html`: app.html mit eingesetzten Platzhaltern (`/*JSPDF*/`, `%%KOPF%%`, `%%VERSION%%`, `<!--PWA-->`).
-  - `manifest.json` und Icons: die App lässt sich auf dem Tablet installieren (PWA).
-  - `sw.js`: Service Worker, erst Netz, sonst Cache. Cache-Name aus dem Hash der index.html, damit Updates sicher ankommen.
-  - `anleitung/`: Anleitung (HTML, Bilder, PDF) wird mit ausgeliefert.
-- Versionshinweis in der Fußzeile: Commit-Kürzel und Datum, damit am Gerät sichtbar ist, welcher Stand läuft.
-- `.github/workflows/deploy.yml` baut bei jedem Push auf `main` und veröffentlicht auf GitHub Pages.
-- **Push auf `main` = sofort live auf dem Gerät.** Vor jedem Push den Nutzer fragen, auch wenn ein Hook zum Pushen auffordert. Nach dem Push den Actions-Lauf abwarten und das Ergebnis melden.
+- Erstes Ausbilder-Konto nur mit Einmal-Code aus `data/einrichtungscode.txt` (wird angelegt, solange kein Admin existiert, danach gelöscht).
+- Passwörter als scrypt-Hash, Sitzungen als zufälliges Token (nur SHA-256-Hash in der DB), 180 Tage gültig, im Browser in `localStorage.sitzung`, Konto in `localStorage.konto`.
+- Bremse: 10 Fehlversuche je Benutzername oder Adresse in 15 Minuten, dann 429.
+- Ausbilder legt Azubi-Konten im Azubi-Dialog an (Anmeldename, Startpasswort, „Anmelden erlaubt“). Sperren oder neues Passwort beendet die Sitzungen des Kontos. Azubi löschen löscht sein Konto.
+- Konten nur online anlegen: der Server muss den Azubi in den Stammdaten schon kennen.
+- Endpunkte: `POST /api/einrichten`, `/api/login`, `/api/logout`, `GET /api/stand`, `PUT /api/daten` (nur Admin, Versionsnummer gegen Konflikte, `erzwingen`), `POST /api/status`, `/api/abw`, `/api/konto`, `/api/konto-loeschen`, `/api/passwort`, `GET /api/gesund`.
+- Server prüft beim Abhaken: Azubi-Konto, Verantwortlicher der Woche des Abhak-Zeitpunkts, Datum nicht in der Zukunft, Aufgabe existiert. Abgelehntes wird in der App gemeldet und aus der Warteschlange genommen.
+- Krankmeldungen liefert `GET /api/stand` nur an Admin-Konten (`krank`, ebenso `konten`). Azubis können per `/api/abw` nur eigene Schule und genehmigten Urlaub schreiben und keine Einträge des Ausbilders ändern.
 
 ## Daten
 
-- Speicherung im Browser per IndexedDB (`fricke-azubi`), Store `kv`, Schlüssel `zustand` = {daten, datenSha, dirty, status, pending}.
-- Daten-Repo: `daten.json` (Azubis, Aufgaben, rotation, wochen) schreibt nur der Admin. `status/YYYY-MM.json` = {e: {"Datum|AufgabeId": {e, von, t, q, g}}} schreiben die Abhak-Geräte; Zusammenführen pro Schlüssel, neueres `t` gewinnt. Monat richtet sich nach dem Aufgabendatum, nicht nach dem Abhak-Tag.
-- Optional getrenntes Status-Repo (`localStorage.gh_repo_status`): Azubi-Token dann nur Lesen auf Daten-Repo, Schreiben auf Status-Repo. Nur so ist der Admin-Bereich wirklich geschützt.
-- Einmalige Aufgaben bleiben bis zum Abhaken als „Überfällig“ sichtbar, tägliche nicht.
-- Abwesenheiten {id, azubi, art, von, bis, tage, notiz, erfasst, genehmigt, t, geloescht}: Berufsschule und Urlaub in `abwesenheiten.json` (Status-Repo, alle Geräte schreiben, Azubis nur Schule und genehmigten Urlaub, nur eigene bzw. nicht vom Admin erfasste ändern). `tage` nur bei Schule: leer = Blockunterricht.
-- Krankmeldungen nur in `krank.json` im Admin-Repo (`localStorage.gh_repo_admin`, Standard = Daten-Repo, dann Datenschutz-Warnung). Azubi-Geräte laden und speichern sie nie (`krankListe()` ist dort leer, `abwSetzen` verwirft `krank`). Azubi-Tokens dürfen auf das Admin-Repo keinen Zugriff haben.
-- Löschen von Abwesenheiten als Grabstein (`geloescht: true`), damit das Zusammenführen nach `t` funktioniert. Wechsel krank ↔ Schule/Urlaub = Grabstein in alter Datei plus neuer Eintrag.
+- Stammdaten {azubis, aufgaben, rotation, wochen} als ein JSON-Wert mit Versionsnummer. Bei abweichender Version Banner „Server-Stand übernehmen“ / „Dieses Gerät speichern“.
+- Haken `status`: {"Datum|AufgabeId": {e, von, t, q, g}}, Abwesenheiten `abw` und `krank`: {id: {id, azubi, art, von, bis, tage, notiz, erfasst, genehmigt, t, geloescht}}. Zusammenführen pro Schlüssel, neueres `t` gewinnt. Löschen als Grabstein (`geloescht: true`). Wechsel krank ↔ Schule/Urlaub: Grabstein plus neuer Eintrag mit neuer ID.
+- `tage` nur bei Schule: leer = Blockunterricht. Einmalige Aufgaben bleiben bis zum Abhaken „Überfällig“, tägliche nicht.
 - Auswertung Krankheitstage: Arbeitstage Mo bis Fr je Kalenderjahr, Feiertage nicht abgezogen.
-- Kleines `DB`-Objekt als Hülle (get, all, put, del, tx). Keine Bibliothek.
-- Schemaänderungen nur mit Migration in `onupgradeneeded` und erhöhter Versionsnummer.
-- `onblocked` und `onversionchange` behandeln: zweiter offener Tab darf das Upgrade nicht hängen lassen.
-- Fotos als Blob im eigenen Store, vor dem Speichern verkleinert.
-- Neue Felder abwärtskompatibel einführen: alte Datensätze ohne das Feld müssen weiter funktionieren.
+- Im Browser: IndexedDB `fricke-azubi`, Store `kv`, Schlüssel `zustand` (Kopie vom Server plus Warteschlangen `pending`, `pendingAbw`, `pendingKrank`). Offline Abgehaktes wird später hochgeladen. Beim An- und Abmelden wird der Zustand geleert.
+- Ablauf: Änderung, `markDirty()` bzw. Warteschlange, kurz warten, `Sync.lauf()`. Zusätzlich beim Start, bei `online`, bei `visibilitychange` und alle 3 Minuten.
+- Neue Felder abwärtskompatibel einführen. Schemaänderungen der SQLite-Datenbank nur mit `CREATE TABLE IF NOT EXISTS` bzw. Migration.
 
-## Sicherung und Abgleich (GitHub als Speicher)
+## Build und Veröffentlichung
 
-- Die Daten gehen automatisch in ein **privates** Daten-Repo (`FrickeHB/fricke-azubi-daten`, dazu `FrickeHB/fricke-azubi-status` und `FrickeHB/fricke-azubi-admin`; App-Repo `FrickeHB/azubi-aufgaben`, live unter https://frickehb.github.io/azubi-aufgaben/), über die GitHub Git-Data-API (Blobs, Tree, Commit, Ref).
-- Token nur im Browser des Geräts (localStorage), nie im Code, nie im Chat.
-- Ablauf: Änderung, `markDirty()`, kurz warten, `up()`. Zusätzlich `check()` beim Start, bei `online`, bei `visibilitychange` und alle paar Minuten.
-- Konflikterkennung über den Git-Hash der Hauptdatei (`daten.json`), nicht über den Commit. Bei Abweichung Banner mit Wahl „GitHub-Stand übernehmen“ / „Gerät hochladen“.
-- HTTP 422 (Ref hat sich bewegt) mit Wiederholung abfangen.
-- Unveränderte Fotos nicht erneut laden (Git-SHA vergleichen).
-- Nebengeräte schreiben nie die Hauptdatei. In dieser App übernehmen die `status/`-Dateien diese Rolle (werden nicht gelöscht, siehe Daten). Allgemein: Sie legen Übergabedateien ab (z.B. `vormerkungen.json`, `kunden-aenderungen.json`), das Hauptgerät übernimmt sie in `up()` und löscht sie im selben Commit. Feldweise zusammenführen, nicht ganze Datensätze überschreiben.
-- Zum Testen die API-Adresse per `localStorage.gh_api` auf einen lokalen Mock umbiegen.
-
-## Zweitgerät-Modus (Büro-PC)
-
-- Gleiche App, umgeschaltet über `localStorage.modus`. CSS-Klassen `.no-buero` / `.only-buero` blenden Funktionen aus.
-- Liest den Stand aus GitHub, zeigt an, was noch „nicht am Tablet“ angekommen ist.
-
-## PDFs und Ablage
-
-- PDF-Verträge mit jsPDF, Layout bildet die vorhandene Papiervorlage nach.
-- Versand per Teilen-Menü (Web Share API), Empfängeradresse in die Zwischenablage.
-- Automatische Ablage in eine Nextcloud: Das Gerät legt PDFs in `pdfs/` im Daten-Repo ab, ein GitHub-Workflow dort lädt sie per WebDAV hoch und schreibt eine Rückmeldedatei. Direkt aus dem Browser geht es nicht (CORS).
-- Zugangsdaten der Cloud nur als Secrets im Daten-Repo.
+- `OUT_DIR=_site API_URL=… node src/build.js` baut nach `_site/`: `index.html` (Platzhalter `%%VERSION%%`, `%%API%%`, `%%LOGO%%`, `<!--PWA-->`), `manifest.json`, Icons, `sw.js` (erst Netz, sonst Cache, API nie cachen), `anleitung/` falls vorhanden.
+- `.github/workflows/deploy.yml` baut bei jedem Push auf `main` und veröffentlicht auf GitHub Pages.
+- **Push auf `main` = sofort live.** Vor jedem Push den Nutzer fragen. Nach dem Push den Actions-Lauf abwarten und das Ergebnis melden.
+- Server-Update auf dem T740: per SSH (`emanuel@100.99.146.80`, Tailscale-SSH verlangt ggf. Bestätigung im Browser), Code nach `~/apps/azubi-aufgaben`, dort `cd server && docker compose up -d --build`. Vorher fragen, der Server ist live.
+- Git-Autor im öffentlichen Repo: `FrickeHB <367775434+FrickeHB@users.noreply.github.com>`. Keine privaten Namen oder E-Mail-Adressen committen.
 
 ## Design
 
-- Farben als CSS-Variablen in `:root`. Hausfarbe aus dem Logo bzw. App-Symbol gemessen, nicht geraten. Hausfarbe `#FF3300` = Füllfarbe des Fricke-Logos (`src/assets/fricke-logo.svg`, entnommen aus `../Teamplaner/Fricke_Schichtplaner.html`, beim Build über `%%LOGO%%` eingesetzt).
+- Farben als CSS-Variablen in `:root`. Hausfarbe `#FF3300` = Füllfarbe des Fricke-Logos (`src/assets/fricke-logo.svg`, entnommen aus `../Teamplaner/Fricke_Schichtplaner.html`, beim Build über `%%LOGO%%` eingesetzt).
 - Fricke-Design wie im Schichtplaner: weißer Kopf mit Logo, Trennstrich und Titel, 3 px orangefarbene Unterlinie; Hintergrund `#f4f4f4`, Text `#1a1a1a`; weiße Karten, Radius 10 px, Schatten `0 2px 12px rgba(0,0,0,.07)`; KW als orangefarbenes Kästchen; aktiver Reiter orange. Schrift „DM Sans“ nur, wenn auf dem Gerät vorhanden (kein Google-Fonts-CDN), sonst Helvetica/Arial.
-- Statusfarben fest: verfügbar grün, belegt Hausfarbe/rot, vorgemerkt blau, Werkstatt orange, überfällig dunkelrot mit Schild.
+- Statusfarben: erledigt grün, überfällig dunkelrot mit Schild, Berufsschule blau, Urlaub orange, Krank dunkelrot.
 - Große Touch-Ziele (Knöpfe mindestens 48 px hoch), Schrift 17 px.
-- Auf der Übersicht nur das Nötigste (z.B. Kennzeichen und Km-Stand). Was der Nutzer nicht braucht, fliegt raus.
-- Unterschriften per Canvas mit Finger.
+- Auf der Übersicht nur das Nötigste. Was der Nutzer nicht braucht, fliegt raus.
 
 ## Sicherheit und Datenschutz
 
-- Öffentliches App-Repo: keine Kundendaten, Passwörter, Tokens, Cloud-Links oder E-Mail-Adressen in Code, Tests, Screenshots oder Anleitung. Beispieldaten nur mit `example.com` und erfundenen Namen.
-- Echte Daten und Backups nur ins private Daten-Repo.
+- Öffentliches App-Repo: keine echten Namen, Passwörter, Tokens, Einrichtungscodes oder E-Mail-Adressen in Code, Tests, Screenshots oder Anleitung. Beispieldaten nur mit `example.com` und erfundenen Namen.
+- Echte Daten nur in der Datenbank auf dem T740. Krankmeldungen sind Gesundheitsdaten: die Freigabe durch Fricke klärt der Nutzer selbst.
 - Zugangsdaten aus `.env` nie ausgeben oder in Logs schreiben.
 
 ## Testen
 
 - Vor jedem Commit testen, nicht erst vor dem Push.
-- Playwright gegen `python3 -m http.server 8765 -d <testordner>` mit der gebauten `_site`.
-- Alles auf einmal: `python test/alle.py` (baut nach `test/out/site`, startet Mock und Webserver, Screenshots in `test/out/`). Unter Windows heißt der Befehl `python`, nicht `python3`.
-- Mock-Repos `test/daten`, `test/status` und `test/admin`, Token `falsch` = 401, Rechte per POST `/_perm`, 422 erzwingen per POST `/_next422`.
-- GitHub-Mock (`ghmock.js`, Port 9099) bildet die benötigte Git-Data-API nach, mit `/_state` zum Prüfen. Mock vor jedem Testlauf frisch starten.
-- Ein Testskript pro Funktion, Ausgabe `ok …` / `FEHLER …`, am Ende `ALLES OK`.
+- Alles auf einmal: `python test/alle.py [namensteil]`. Baut nach `test/out/site` (API `http://localhost:8790`), startet `python -m http.server 8765` und für **jeden Test einen frischen Server** mit leerer Datenbank in `test/out/db`. Server-Log in `test/out/server-<test>.log`. Unter Windows heißt der Befehl `python`, nicht `python3`.
+- `test/hilfe.py`: `seed()` richtet Ausbilder (`ausbilder`/`ausbilder-passwort`), Beispieldaten und Konten `anna.test`, `ben.beispiel`, `cem.muster` ein; `api()` für direkte Server-Aufrufe; `offline(p)` sperrt die API für eine Seite.
+- Ein Testskript pro Funktion, Ausgabe `ok …` / `FEHLER …`, am Ende `ALLES OK`. `test_sicherheit.py` prüft Rollen, CORS, Bremse und Hashes direkt am Server.
 - Immer auf JS-Fehler achten (`pageerror`).
-- PDF-Inhalt mit `pdftotext` prüfen.
 - Bei Design-Änderungen Screenshot machen und ansehen, bevor committet wird.
 
 ## Arbeitsweise
 
 - Kleine Schritte: eine Änderung, testen, committen, dann fragen, ob gepusht werden soll.
-- Was nicht geht, klar sagen und begründen (z.B. „Direktlink in den Cloud-Viewer gibt es in dieser Nextcloud-Version nicht, getestet: …“), dann die machbare Alternative bauen.
+- Was nicht geht, klar sagen und begründen, dann die machbare Alternative bauen.
 - Keine Fakten erfinden. Wenn etwas am Gerät nicht prüfbar ist, das sagen.
 - Nutzer-Anfragen wörtlich umsetzen, nichts Ungefragtes dazubauen. Sinnvolle Ergänzungen anbieten, nicht einbauen.
 - Nach jeder Funktion `CLAUDE.md` um eine Zeile ergänzen, wenn sie für spätere Arbeit wichtig ist.

@@ -1,13 +1,12 @@
-# Sicherung als .txt herunterladen und wieder einspielen (Fricke-IT-Regel 6 und 8)
-import json
+# Sicherung als .txt herunterladen und wieder einspielen (Fricke-IT-Regel 6 und 8), Server-Sicherung
+import json, os
 from playwright.sync_api import sync_playwright
 from hilfe import *
 
-reset()
-seed('test/daten', {'daten.json': beispieldaten()})
+t_admin = seed()
 with sync_playwright() as pw:
     b = pw.chromium.launch()
-    p = seite(b, 'admin'); warte_sync(p)
+    p = admin_seite(b); warte_sync(p)
     p.click('nav [data-v=einst]')
     with p.expect_download() as dl:
         p.click('text=Sicherung herunterladen')
@@ -18,20 +17,18 @@ with sync_playwright() as pw:
     j = json.load(open(pfad, encoding='utf-8'))
     ok(len(j['daten']['azubis']) == 3, 'Sicherung enthält Azubis')
 
-    # Daten ändern, dann Sicherung zurückspielen
-    p.click('nav [data-v=azubis]'); p.click('#v-azubis .eintrag:has-text("Anna") [data-act=azubi]')
-    p.click('#dlg [data-x=del]'); p.click('#dlg [data-x="1"]')
-    ok(p.locator('#v-azubis .eintrag').count() == 2, 'Azubi gelöscht')
+    p.click('nav [data-v=aufgaben]'); p.click('#v-aufgaben .eintrag:has-text("Müll") button')
+    p.click('#dlg [data-x=del]'); p.click('#dlg [data-x="1"]'); warte_ok(p)
+    ok(len(stand(t_admin)['daten']['aufgaben']) == 2, 'Aufgabe gelöscht')
     p.click('nav [data-v=einst]')
     p.set_input_files('#importdatei', pfad)
-    p.click('#dlg [data-x="1"]')
-    p.wait_for_function("document.querySelector('#sync').className === 'ok'")
-    ok(len(json.loads(zustand()['test/daten']['daten.json'])['azubis']) == 3, 'Sicherung eingespielt und hochgeladen')
-    # Ungültige Datei
+    p.click('#dlg [data-x="1"]'); warte_ok(p)
+    ok(len(stand(t_admin)['daten']['aufgaben']) == 3, 'Sicherung eingespielt und gespeichert')
     open('test/out/kaputt.txt', 'w').write('kein json')
     p.set_input_files('#importdatei', 'test/out/kaputt.txt')
     p.wait_for_selector('#banner .banner', timeout=3000)
     ok('keine gültige Sicherung' in p.inner_text('#banner'), 'ungültige Datei abgelehnt')
     ok(not p.fehler, 'keine JS-Fehler ' + ' | '.join(p.fehler))
     b.close()
+ok(any(f.startswith('azubi-') and f.endswith('.db') for f in os.listdir(os.path.join(DBDIR, 'sicherung'))), 'Server legt tägliche Datenbank-Sicherung an')
 ende()

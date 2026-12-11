@@ -3,3 +3,4 @@ test/out/
 __pycache__/
 .env
 *.log
+server/data/

@@ -106,7 +106,7 @@ body.admin .no-admin{display:none!important}
 </header>
 <main>
   <div id="banner"></div>
-  <section id="v-setup" class="versteckt"></section>
+  <section id="v-login" class="versteckt"></section>
   <section id="v-heute" class="versteckt"></section>
   <section id="v-verlauf" class="versteckt"></section>
   <section id="v-aufgaben" class="versteckt"></section>
@@ -152,7 +152,10 @@ const LS = {
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) { this.m[k] = v; } },
   del(k) { try { localStorage.removeItem(k); } catch (e) { delete this.m[k]; } },
 };
-const rolle = () => LS.get('rolle'); // admin | tablet | handy
+// Angemeldetes Konto: {id, benutzer, rolle: 'admin'|'azubi', azubiId}
+const konto = () => { try { return JSON.parse(LS.get('konto') || 'null'); } catch (e) { return null; } };
+const rolle = () => konto()?.rolle || null;
+const ich = () => konto()?.azubiId || null;
 
 // ---------- IndexedDB ----------
 const DB = {
@@ -189,15 +192,15 @@ const DB = {
 
 // ---------- Zustand ----------
 const leer = () => ({version: 1, azubis: [], aufgaben: [], rotation: {start: null}, wochen: {}, geaendert: null});
-const S = {
-  daten: leer(), datenSha: null, dirty: false, aenderung: 0,
-  status: {},   // 'YYYY-MM' -> {sha, e: {'YYYY-MM-DD|aufgabeId': {e, von, t, q, g}}}
-  pending: {},  // nur Azubi-Geräte: noch nicht hochgeladene Haken
-  abw: {sha: null, e: {}}, pendingAbw: {},     // Berufsschule und Urlaub (Status-Repo, alle Geräte)
-  krank: {sha: null, e: {}}, pendingKrank: {}, // Krankmeldungen (Admin-Repo, nur Admin)
-  jahr: new Date().getFullYear(), abwAlle: false,
-  tag: heute(), woche: montag(heute()), view: 'heute', konflikt: null,
-};
+const leererZustand = () => ({
+  daten: leer(), datenVersion: null, dirty: false, erzwingen: false,
+  status: {}, pending: {},          // Haken: {'YYYY-MM-DD|aufgabeId': {e, von, t, q, g}}
+  abw: {}, pendingAbw: {},          // Berufsschule und Urlaub
+  krank: {}, pendingKrank: {},      // Krankmeldungen, liefert der Server nur an den Ausbilder
+  konten: [],                       // nur Ausbilder
+  konflikt: null,
+});
+const S = Object.assign(leererZustand(), {aenderung: 0, jahr: new Date().getFullYear(), abwAlle: false, tag: heute(), woche: montag(heute()), view: 'heute'});
 const azubi = id => S.daten.azubis.find(a => a.id === id);
 const azubiName = id => azubi(id)?.name || '–';
 const aktiveAzubis = () => S.daten.azubis.filter(a => a.aktiv !== false);
@@ -221,7 +224,7 @@ function aufgabenFuer(tag) {
 }
 function eintrag(tag, id) {
   const k = tag + '|' + id;
-  return S.pending[k] || S.status[monat(tag)]?.e?.[k] || null;
+  return S.pending[k] || S.status[k] || null;
 }
 const erledigt = (tag, id) => !!eintrag(tag, id)?.e;
 function ueberfaellig(stichtag) {
@@ -230,8 +233,8 @@ function ueberfaellig(stichtag) {
 }
 // ---------- Abwesenheiten ----------
 const ARTEN = {schule: 'Berufsschule', urlaub: 'Urlaub', krank: 'Krank'};
-const abwListe = () => Object.values({...S.abw.e, ...S.pendingAbw}).filter(x => !x.geloescht);
-const krankListe = () => rolle() === 'admin' ? Object.values({...S.krank.e, ...S.pendingKrank}).filter(x => !x.geloescht) : [];
+const abwListe = () => Object.values({...S.abw, ...S.pendingAbw}).filter(x => !x.geloescht);
+const krankListe = () => rolle() === 'admin' ? Object.values({...S.krank, ...S.pendingKrank}).filter(x => !x.geloescht) : [];
 const alleAbw = () => [...abwListe(), ...krankListe()];
 const trifft = (x, tag) => tag >= x.von && tag <= x.bis && (!x.tage?.length || x.tage.includes(wochentag(tag)));
 const abwesendAm = (id, tag) => alleAbw().find(x => x.azubi === id && trifft(x, tag)) || null;
@@ -241,193 +244,121 @@ function arbeitstage(x, von = x.von, bis = x.bis) { // Mo bis Fr, Feiertage nich
     if (wochentag(d) <= 5 && (!x.tage?.length || x.tage.includes(wochentag(d)))) n++;
   return n;
 }
-// Azubis dürfen nur Schule/Urlaub bearbeiten, die nicht vom Admin stammen; Handy nur die eigenen
-const darfAbwBearbeiten = x => rolle() === 'admin' || (x.art !== 'krank' && x.erfasst !== 'admin' && (rolle() === 'tablet' || x.azubi === LS.get('ich')));
+// Azubis bearbeiten nur eigene Schule/Urlaub-Einträge, die nicht vom Ausbilder stammen (Server prüft das ebenfalls)
+const darfAbwBearbeiten = x => rolle() === 'admin' || (x.art !== 'krank' && x.erfasst !== 'admin' && x.azubi === ich());
 function abwSetzen(x) {
   if (x.art === 'krank') { if (rolle() !== 'admin') return; S.pendingKrank[x.id] = x; } else S.pendingAbw[x.id] = x;
   speichern(); render(); setSync('warte', 'Wird hochgeladen …'); Sync.bald(300);
 }
 const offeneZahl = () => Object.keys(S.pending).length + Object.keys(S.pendingAbw).length + Object.keys(S.pendingKrank).length;
+const darfAbhaken = () => rolle() === 'azubi' && !!ich() && ich() === verantwortlich(montag(heute())).id;
 
-function darfAbhaken() {
-  const r = rolle();
-  if (r === 'tablet') return true;
-  if (r === 'handy') return !!LS.get('ich') && LS.get('ich') === verantwortlich(montag(heute())).id;
-  return false;
-}
-function benoetigteMonate() {
-  const m = new Set([monat(heute()), monat(plusTage(heute(), -31)), monat(S.tag), monat(S.woche), monat(plusTage(S.woche, 6))]);
-  S.daten.aufgaben.forEach(a => { if (a.art === 'einmalig' && a.datum && a.datum < heute()) m.add(monat(a.datum)); });
-  return [...m];
-}
-
-// ---------- GitHub (Git-Data-API) ----------
-const GH = {
-  api: () => LS.get('gh_api') || 'https://api.github.com',
-  async req(method, repo, pfad, body) {
+// ---------- Server ----------
+const API = {
+  basis: () => LS.get('api') || '%%API%%',
+  async req(method, pfad, body) {
     let r;
     try {
-      r = await fetch(`${this.api()}/repos/${repo}${pfad}`, {
+      r = await fetch(this.basis() + pfad, {
         method, cache: 'no-store',
-        headers: {Authorization: 'Bearer ' + LS.get('gh_token'), Accept: 'application/vnd.github+json', ...(body ? {'Content-Type': 'application/json'} : {})},
+        headers: {...(LS.get('sitzung') ? {Authorization: 'Bearer ' + LS.get('sitzung')} : {}), ...(body ? {'Content-Type': 'application/json'} : {})},
         body: body ? JSON.stringify(body) : undefined,
       });
-    } catch (e) { const f = new Error('offline'); f.offline = true; throw f; }
-    if (!r.ok) { const f = new Error('HTTP ' + r.status); f.status = r.status; f.repo = repo; throw f; }
-    return r.status === 204 ? null : r.json();
-  },
-  async head(repo) {
-    const ref = await this.req('GET', repo, '/git/ref/heads/main');
-    const c = await this.req('GET', repo, '/git/commits/' + ref.object.sha);
-    const t = await this.req('GET', repo, `/git/trees/${c.tree.sha}?recursive=1`);
-    const files = {}; t.tree.forEach(x => { if (x.type === 'blob') files[x.path] = x.sha; });
-    return {commit: ref.object.sha, tree: c.tree.sha, files};
-  },
-  async text(repo, sha) {
-    const b = await this.req('GET', repo, '/git/blobs/' + sha);
-    return new TextDecoder().decode(Uint8Array.from(atob(b.content.replace(/\s/g, '')), c => c.charCodeAt(0)));
-  },
-  // aenderungen: {pfad: text}; gibt {commit, shas} zurück, 422 wird an den Aufrufer weitergereicht
-  async commit(repo, head, aenderungen, nachricht) {
-    const tree = [], shas = {};
-    for (const [path, content] of Object.entries(aenderungen)) {
-      const b = await this.req('POST', repo, '/git/blobs', {content, encoding: 'utf-8'});
-      shas[path] = b.sha; tree.push({path, mode: '100644', type: 'blob', sha: b.sha});
-    }
-    const t = await this.req('POST', repo, '/git/trees', {base_tree: head.tree, tree});
-    const c = await this.req('POST', repo, '/git/commits', {message: nachricht, tree: t.sha, parents: [head.commit]});
-    await this.req('PATCH', repo, '/git/refs/heads/main', {sha: c.sha});
-    return {commit: c.sha, shas};
+    } catch (e) { const f = new Error('Offline, wird nachgeholt'); f.offline = true; throw f; }
+    let j = {}; try { j = await r.json(); } catch (e) { /* leer */ }
+    if (!r.ok) { const f = new Error(j.fehler || 'Serverfehler ' + r.status); f.status = r.status; f.antwort = j; throw f; }
+    return j;
   },
 };
 
 // ---------- Abgleich ----------
 const Sync = {
-  timer: null, laeuft: false, nochmal: false,
-  stamm: () => LS.get('gh_repo'),
-  statusRepo: () => LS.get('gh_repo_status') || LS.get('gh_repo'),
-  adminRepo: () => LS.get('gh_repo_admin') || LS.get('gh_repo'),
-  bereit: () => !!(LS.get('gh_token') && LS.get('gh_repo') && rolle()),
+  timer: null, laeuft: null, nochmal: false,
+  bereit: () => !!(LS.get('sitzung') && konto()),
   bald(ms = 1500) { clearTimeout(this.timer); this.timer = setTimeout(() => this.lauf(), ms); },
-  async lauf() {
-    if (!this.bereit()) return;
-    if (this.laeuft) { this.nochmal = true; return; }
-    this.laeuft = true; setSync('warte', 'Abgleich …');
+  lauf() {
+    if (!this.bereit()) return Promise.resolve();
+    if (this.laeuft) { this.nochmal = true; return this.laeuft; }
+    this.laeuft = this.durchgang().finally(() => {
+      this.laeuft = null;
+      if (this.nochmal) { this.nochmal = false; this.bald(200); }
+    });
+    return this.laeuft;
+  },
+  async durchgang() {
+    setSync('warte', 'Abgleich …');
     try {
       if (rolle() === 'admin' && S.dirty && !S.konflikt) await this.up();
-      if (offeneZahl()) await this.upMerge();
+      if (offeneZahl()) await this.upEintraege();
       await this.check();
-      const offen = (S.dirty || offeneZahl()) ? 'Nicht alles hochgeladen' : 'Aktuell ' + uhrzeit(Date.now());
-      setSync(S.konflikt ? 'fehler' : (offen.startsWith('Nicht') ? 'warte' : 'ok'), S.konflikt ? 'Konflikt' : offen);
+      const offen = S.dirty || offeneZahl();
+      setSync(S.konflikt ? 'fehler' : offen ? 'warte' : 'ok', S.konflikt ? 'Konflikt' : offen ? 'Nicht alles gespeichert' : 'Aktuell ' + uhrzeit(Date.now()));
     } catch (e) {
-      setSync(e.offline ? 'warte' : 'fehler', fehlerText(e));
+      if (e.status === 401) { abmeldenLokal(e.message); return; }
+      setSync(e.offline ? 'warte' : 'fehler', e.message);
       if (!e.offline) console.warn(e);
-    } finally {
-      this.laeuft = false;
-      if (this.nochmal) { this.nochmal = false; this.bald(200); }
     }
   },
   async check() {
-    const h = await GH.head(this.stamm());
-    const sha = h.files['daten.json'] || null;
-    if (sha && sha !== S.datenSha) {
-      if (S.dirty) zeigeKonflikt(sha);
-      else { S.daten = Object.assign(leer(), JSON.parse(await GH.text(this.stamm(), sha))); S.datenSha = sha; await speichern(); }
+    const s = await API.req('GET', '/api/stand');
+    if (s.version !== S.datenVersion) {
+      if (S.dirty && S.datenVersion !== null) zeigeKonflikt(s.version);
+      else if (!S.dirty) { S.daten = Object.assign(leer(), s.daten); S.datenVersion = s.version; }
+      else { S.datenVersion = s.version; } // erstes Laden mit ungespeicherten Änderungen: Server-Version übernehmen
     }
-    const hs = this.statusRepo() === this.stamm() ? h : await GH.head(this.statusRepo());
-    for (const m of benoetigteMonate()) await this.ladeMonat(m, hs);
-    const sa = hs.files['abwesenheiten.json'];
-    if (sa && sa !== S.abw.sha) S.abw = {sha: sa, e: JSON.parse(await GH.text(this.statusRepo(), sa)).e || {}};
-    if (rolle() === 'admin') { // Krankmeldungen lädt nur das Admin-Gerät
-      const ha = this.adminRepo() === this.stamm() ? h : await GH.head(this.adminRepo());
-      const sk = ha.files['krank.json'];
-      if (sk && sk !== S.krank.sha) S.krank = {sha: sk, e: JSON.parse(await GH.text(this.adminRepo(), sk)).e || {}};
-    }
+    S.status = s.status || {}; S.abw = s.abw || {};
+    if (rolle() === 'admin') { S.krank = s.krank || {}; S.konten = s.konten || []; }
     await speichern(); render();
   },
-  async ladeMonat(m, hs) {
-    const sha = hs.files[`status/${m}.json`];
-    if (!sha || S.status[m]?.sha === sha) return;
-    const remote = JSON.parse(await GH.text(this.statusRepo(), sha));
-    S.status[m] = {sha, e: remote.e || {}};
-  },
   async up() {
-    for (let i = 0; i < 4; i++) {
-      const h = await GH.head(this.stamm());
-      const sha = h.files['daten.json'] || null;
-      if (sha && sha !== S.datenSha) { zeigeKonflikt(sha); return; }
-      const stand = S.aenderung;
-      S.daten.geaendert = new Date().toISOString();
-      try {
-        const r = await GH.commit(this.stamm(), h, {'daten.json': JSON.stringify(S.daten, null, 1)}, 'Stammdaten geändert');
-        S.datenSha = r.shas['daten.json'];
-        if (S.aenderung === stand) S.dirty = false;
-        await speichern(); return;
-      } catch (e) { if (e.status !== 422) throw e; }
-    }
-    throw new Error('Hochladen nach mehreren Versuchen nicht möglich');
+    const stand = S.aenderung;
+    try {
+      const r = await API.req('PUT', '/api/daten', {daten: S.daten, version: S.datenVersion, erzwingen: S.erzwingen});
+      S.datenVersion = r.version; S.erzwingen = false;
+      if (S.aenderung === stand) S.dirty = false;
+      await speichern();
+    } catch (e) { if (e.status === 409) zeigeKonflikt(e.antwort.version); else throw e; }
   },
-  // Alle ausstehenden Einträge je Repo in einem Commit hochladen; pro Schlüssel gewinnt der neuere Stand (t)
-  async upMerge() {
-    const jobs = {};
-    const dazu = (repo, pfad, quelle) => { for (const [k, v] of Object.entries(quelle)) ((jobs[repo] ??= {})[pfad(k)] ??= {})[k] = v; };
-    dazu(this.statusRepo(), k => `status/${monat(k)}.json`, S.pending);
-    dazu(this.statusRepo(), () => 'abwesenheiten.json', S.pendingAbw);
-    if (rolle() === 'admin') dazu(this.adminRepo(), () => 'krank.json', S.pendingKrank);
-    for (const [repo, dateien] of Object.entries(jobs)) await this.mergeCommit(repo, dateien);
-  },
-  async mergeCommit(repo, dateien) {
-    for (let i = 0; i < 4; i++) {
-      const h = await GH.head(repo);
-      const neu = {}, texte = {};
-      for (const [pfad, eintraege] of Object.entries(dateien)) {
-        const sha = h.files[pfad];
-        const e = (sha ? JSON.parse(await GH.text(repo, sha)).e : null) || {};
-        for (const [k, v] of Object.entries(eintraege)) if (!e[k] || e[k].t <= v.t) e[k] = v;
-        neu[pfad] = e; texte[pfad] = JSON.stringify({e}, null, 1);
-      }
-      try {
-        const r = await GH.commit(repo, h, texte, 'Abgleich');
-        for (const [pfad, e] of Object.entries(neu)) {
-          const sha = r.shas[pfad]; let pend;
-          if (pfad === 'abwesenheiten.json') { S.abw = {sha, e}; pend = S.pendingAbw; }
-          else if (pfad === 'krank.json') { S.krank = {sha, e}; pend = S.pendingKrank; }
-          else { S.status[pfad.slice(7, 14)] = {sha, e}; pend = S.pending; }
-          for (const [k, v] of Object.entries(dateien[pfad])) if (pend[k] && pend[k].t === v.t) delete pend[k];
-        }
-        await speichern(); return;
-      } catch (e) { if (e.status !== 422) throw e; }
+  // Haken und Abwesenheiten hochladen; was der Server annimmt oder ablehnt, wird aus der Warteschlange genommen
+  async upEintraege() {
+    let abgelehnt = 0;
+    for (const [pfad, quellen] of [['/api/status', [S.pending]], ['/api/abw', [S.pendingAbw, S.pendingKrank]]]) {
+      const snap = Object.assign({}, ...quellen);
+      if (!Object.keys(snap).length) continue;
+      const r = await API.req('POST', pfad, {eintraege: snap});
+      for (const k of [...r.ok, ...r.abgelehnt]) for (const q of quellen) if (q[k] && q[k].t === snap[k].t) delete q[k];
+      abgelehnt += r.abgelehnt.length;
     }
-    throw new Error('Hochladen nach mehreren Versuchen nicht möglich');
+    if (abgelehnt) banner(`${abgelehnt === 1 ? 'Ein Eintrag wurde' : abgelehnt + ' Einträge wurden'} vom Server abgelehnt (keine Berechtigung).`, true);
+    await speichern();
   },
 };
-function fehlerText(e) {
-  if (e.offline) return 'Offline, wird nachgeholt';
-  if (e.status === 401) return 'Token ungültig';
-  if (e.status === 403 || e.status === 404) return 'Kein Zugriff auf ' + (e.repo || 'Repo');
-  if (e.status === 409) return 'Repo ist leer';
-  return e.message || 'Fehler';
-}
 function markDirty() {
   S.dirty = true; S.aenderung++;
   speichern(); render(); setSync('warte', 'Wird gespeichert …'); Sync.bald();
 }
 async function speichern() {
-  await DB.put('zustand', {daten: S.daten, datenSha: S.datenSha, dirty: S.dirty, status: S.status, pending: S.pending,
-    abw: S.abw, pendingAbw: S.pendingAbw, krank: S.krank, pendingKrank: S.pendingKrank});
+  const z = {}; for (const k of Object.keys(leererZustand())) z[k] = S[k];
+  await DB.put('zustand', z);
 }
 async function laden() {
   const z = await DB.get('zustand');
-  if (z) Object.assign(S, {daten: Object.assign(leer(), z.daten), datenSha: z.datenSha, dirty: z.dirty, status: z.status || {}, pending: z.pending || {},
-    abw: z.abw || {sha: null, e: {}}, pendingAbw: z.pendingAbw || {}, krank: z.krank || {sha: null, e: {}}, pendingKrank: z.pendingKrank || {}});
+  if (z && z.datenVersion !== undefined) Object.assign(S, leererZustand(), z, {daten: Object.assign(leer(), z.daten)});
+}
+async function zuruecksetzen() { Object.assign(S, leererZustand()); await speichern(); }
+async function abmeldenLokal(grund) {
+  ['sitzung', 'konto'].forEach(k => LS.del(k));
+  await zuruecksetzen(); S.view = 'login'; render();
+  setSync('warte', 'Nicht angemeldet');
+  if (grund) banner(grund, true); else $('#banner').innerHTML = '';
 }
 function setSync(art, text) { const b = $('#sync'); b.className = art; b.querySelector('span').textContent = text; }
 function banner(text, rot) { $('#banner').innerHTML = `<div class="banner ${rot ? 'rot' : ''}">${esc(text)}</div>`; }
-function zeigeKonflikt(sha) {
-  S.konflikt = sha;
-  $('#banner').innerHTML = `<div class="banner rot"><b>Auf GitHub liegt ein anderer Stand</b> (z.B. von einem zweiten Gerät).
-    Welcher Stand soll gelten?<div class="knoepfe"><button data-act="konflikt-github">GitHub-Stand übernehmen</button>
-    <button data-act="konflikt-geraet" class="haupt">Dieses Gerät hochladen</button></div></div>`;
+function zeigeKonflikt(version) {
+  S.konflikt = version;
+  $('#banner').innerHTML = `<div class="banner rot"><b>Auf dem Server liegt ein anderer Stand</b> (z.B. von einem zweiten Gerät).
+    Welcher Stand soll gelten?<div class="knoepfe"><button data-act="konflikt-server">Server-Stand übernehmen</button>
+    <button data-act="konflikt-geraet" class="haupt">Dieses Gerät speichern</button></div></div>`;
 }
 
 // ---------- Darstellung ----------
@@ -438,16 +369,16 @@ const VIEWS = {
 function render() {
   document.body.classList.toggle('admin', rolle() === 'admin');
   const views = Sync.bereit() ? VIEWS[rolle() === 'admin' ? 'admin' : 'andere'] : [];
-  if (!Sync.bereit()) S.view = 'setup';
+  if (!Sync.bereit()) S.view = 'login';
   else if (!views.some(v => v[0] === S.view)) S.view = 'heute';
   $('#nav').innerHTML = views.map(([k, t]) => `<button data-act="view" data-v="${k}" class="${S.view === k ? 'an' : ''}">${t}</button>`).join('');
   document.querySelectorAll('main section').forEach(s => s.classList.toggle('versteckt', s.id !== 'v-' + S.view));
-  ({setup: rSetup, heute: rHeute, verlauf: rVerlauf, aufgaben: rAufgaben, azubis: rAzubis, plan: rPlan, abw: rAbw, einst: rEinst})[S.view]();
+  ({login: rLogin, heute: rHeute, verlauf: rVerlauf, aufgaben: rAufgaben, azubis: rAzubis, plan: rPlan, abw: rAbw, einst: rEinst})[S.view]();
 }
 
 function taskHtml(a, tag, extra = '') {
   const ein = eintrag(tag, a.id); const ok = !!ein?.e;
-  const meins = rolle() === 'handy' && a.zustaendig && a.zustaendig === LS.get('ich');
+  const meins = rolle() === 'azubi' && a.zustaendig && a.zustaendig === ich();
   const ueber = !ok && a.art === 'einmalig' && a.datum < heute();
   const kl = ok ? 'ok' : ueber ? 'ueber' : meins ? 'meins' : '';
   return `<button class="task ${kl}" data-act="task" data-tag="${tag}" data-id="${a.id}">
@@ -477,8 +408,7 @@ function rHeute() {
     ${liste.length ? `<div class="fortschritt"><span style="width:${Math.round(fertig / liste.length * 100)}%"></span></div>` : ''}</div>`;
   const weg = aktiveAzubis().map(a => [a, abwesendAm(a.id, tag)]).filter(x => x[1]);
   if (weg.length) h += `<div class="weg"><b>Nicht da:</b> ${weg.map(([a, x]) => `${esc(a.name)} (${ARTEN[x.art]})`).join(', ')}</div>`;
-  if (rolle() === 'handy' && !LS.get('ich')) h += `<div class="banner">Bitte unter <b>Einstellungen</b> auswählen, wem dieses Handy gehört.</div>`;
-  else if (!admin && !darfAbhaken()) h += `<div class="banner">Abhaken kann nur der Wochenverantwortliche (${esc(azubiName(v.id))}).</div>`;
+  if (!admin && !darfAbhaken()) h += `<div class="banner">Abhaken kann nur der Wochenverantwortliche (${esc(azubiName(v.id))}).</div>`;
   if (ueber.length) h += `<h2>Überfällig</h2>` + ueber.map(a => taskHtml(a, a.datum, ' · fällig am ' + datumKurz(a.datum))).join('');
   if (liste.length) h += `<h2>Aufgaben</h2>` + liste.map(a => taskHtml(a, tag)).join('');
   $('#v-heute').innerHTML = h;
@@ -519,11 +449,16 @@ function rAzubis() {
   $('#v-azubis').innerHTML = `<button class="haupt" data-act="azubi" style="width:100%;margin-bottom:12px">+ Azubi hinzufügen</button>
     <div class="karte"><h2>Azubis</h2><p class="hinweis">Die Reihenfolge bestimmt, wer wann Wochenverantwortlicher ist.</p>
     <div class="liste">${az.map((a, i) => `<div class="eintrag ${a.aktiv === false ? 'inaktiv' : ''}">
-      <div class="inhalt"><b>${esc(a.name)}</b>${a.aktiv === false ? ' (inaktiv)' : ''}</div>
+      <div class="inhalt"><b>${esc(a.name)}</b>${a.aktiv === false ? ' (inaktiv)' : ''}<div class="hinweis">${kontoText(a.id)}</div></div>
       <button data-act="hoch" data-i="${i}" ${i ? '' : 'disabled'} aria-label="nach oben">▲</button>
       <button data-act="runter" data-i="${i}" ${i < az.length - 1 ? '' : 'disabled'} aria-label="nach unten">▼</button>
       <button data-act="azubi" data-id="${a.id}">Bearbeiten</button></div>`).join('') || '<p class="hinweis">Noch keine Azubis.</p>'}</div></div>
     ${abwKarte(alleAbw(), 'Abwesenheit eintragen')}${krankAuswertung()}`;
+}
+const kontoVon = id => S.konten.find(k => k.azubiId === id);
+function kontoText(id) {
+  const k = kontoVon(id);
+  return !k ? 'Noch kein Konto' : `Anmeldename: ${esc(k.benutzer)}${k.aktiv ? '' : ' (gesperrt)'}`;
 }
 function abwZeile(x) {
   const zeit = x.von === x.bis ? datumLang(x.von) : `${datum(x.von)} bis ${datum(x.bis)}`;
@@ -547,19 +482,15 @@ function krankAuswertung() {
     return {a, faelle: f.length, tage: f.reduce((s, x) => s + arbeitstage(x, von, bis), 0)};
   }).filter(z => z.a.aktiv !== false || z.faelle);
   const sum = k => zeilen.reduce((s, z) => s + z[k], 0);
-  const warnung = Sync.adminRepo() === Sync.statusRepo() || !LS.get('gh_repo_admin')
-    ? '<p class="banner">Datenschutz: Die Krankmeldungen liegen im selben Repo wie die übrigen Daten. Azubi-Zugänge können sie dort lesen. Abhilfe: abmelden und beim Anmelden ein eigenes Admin-Repo eintragen, auf das nur der Ausbilder-Zugang Rechte hat.</p>' : '';
   return `<div class="karte" id="krank-auswertung"><div class="datumnav"><button data-act="jahr" data-d="-1" aria-label="Vorjahr">◀</button>
       <div class="titel">Krankheitstage ${j}</div><button data-act="jahr" data-d="1" aria-label="Folgejahr">▶</button></div>
     <table class="auswertung"><tr><th>Azubi</th><th class="z">Krankmeldungen</th><th class="z">Tage</th></tr>
     ${zeilen.map(z => `<tr><td>${esc(z.a.name)}</td><td class="z">${z.faelle}</td><td class="z">${z.tage}</td></tr>`).join('')}
     <tr class="summe"><td>Gesamt</td><td class="z">${sum('faelle')}</td><td class="z">${sum('tage')}</td></tr></table>
-    <p class="hinweis">Gezählt werden Arbeitstage Mo bis Fr. Feiertage sind nicht abgezogen. Nur auf dem Admin-Gerät sichtbar.</p>${warnung}</div>`;
+    <p class="hinweis">Gezählt werden Arbeitstage Mo bis Fr. Feiertage sind nicht abgezogen. Nur für das Ausbilder-Konto sichtbar.</p></div>`;
 }
 function rAbw() {
-  const handy = rolle() === 'handy', ich = LS.get('ich');
-  if (handy && !ich) { $('#v-abw').innerHTML = '<div class="banner">Bitte unter <b>Einstellungen</b> auswählen, wem dieses Handy gehört.</div>'; return; }
-  $('#v-abw').innerHTML = abwKarte(abwListe().filter(x => !handy || x.azubi === ich), 'Schultag oder Urlaub eintragen')
+  $('#v-abw').innerHTML = abwKarte(abwListe().filter(x => x.azubi === ich()), 'Schultag oder Urlaub eintragen')
     + '<p class="hinweis">Krankmeldungen trägt nur der Ausbilder ein.</p>';
 }
 
@@ -578,35 +509,45 @@ function rPlan() {
 }
 
 function rEinst() {
-  const r = rolle();
-  const rollenName = {admin: 'Ausbilder (Admin)', tablet: 'Werkstatt-Tablet', handy: 'Azubi-Handy'}[r];
-  let h = `<div class="karte"><h2>Dieses Gerät</h2><p>Rolle: <b>${rollenName}</b></p>`;
-  if (r === 'handy') h += `<label class="feld" for="ich">Dieses Handy gehört</label><select id="ich" data-act="ich">
-      <option value="">bitte wählen</option>${aktiveAzubis().map(a => `<option value="${a.id}" ${LS.get('ich') === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>`;
-  h += `<p class="hinweis">Daten-Repo: ${esc(LS.get('gh_repo'))}${LS.get('gh_repo_status') ? '<br>Status-Repo: ' + esc(LS.get('gh_repo_status')) : ''}${r === 'admin' && LS.get('gh_repo_admin') ? '<br>Admin-Repo: ' + esc(LS.get('gh_repo_admin')) : ''}</p>
-    <div class="dlg-knoepfe"><button data-act="sync">Jetzt abgleichen</button><button class="gefahr" data-act="abmelden">Abmelden</button></div></div>`;
-  if (r === 'admin') h += `<div class="karte"><h2>Sicherung</h2><p class="hinweis">Alle Daten als Textdatei herunterladen oder eine Sicherung zurückspielen.</p>
+  const k = konto(), r = rolle();
+  let h = `<div class="karte"><h2>Angemeldet</h2><p><b>${esc(k.benutzer)}</b> · ${r === 'admin' ? 'Ausbilder' : 'Azubi: ' + esc(azubiName(k.azubiId))}</p>
+    <div class="dlg-knoepfe"><button data-act="sync">Jetzt abgleichen</button><button class="gefahr" data-act="abmelden">Abmelden</button></div></div>
+    <div class="karte"><h2>Passwort ändern</h2>
+    <label class="feld" for="p-alt">Bisheriges Passwort</label><input id="p-alt" type="password" autocomplete="current-password">
+    <label class="feld" for="p-neu">Neues Passwort</label><input id="p-neu" type="password" autocomplete="new-password">
+    <label class="feld" for="p-neu2">Neues Passwort wiederholen</label><input id="p-neu2" type="password" autocomplete="new-password">
+    <p id="p-meldung" class="hinweis"></p><button data-act="passwort" style="width:100%">Passwort ändern</button></div>`;
+  if (r === 'admin') h += `<div class="karte"><h2>Sicherung</h2><p class="hinweis">Alle Daten als Textdatei herunterladen oder eine Sicherung zurückspielen. Der Server sichert zusätzlich jeden Tag selbst.</p>
     <div class="dlg-knoepfe"><button data-act="export">Sicherung herunterladen</button><button data-act="import">Sicherung einspielen</button></div>
     <input type="file" id="importdatei" accept=".txt,.json" class="versteckt"></div>`;
   $('#v-einst').innerHTML = h;
 }
 
-function rSetup() {
-  const r = S.setupRolle || '';
-  $('#v-setup').innerHTML = `<div class="karte"><h2>Einrichten</h2><p>Wer nutzt dieses Gerät?</p>
-    <div class="wahl">
-      <button data-act="setup-rolle" data-r="admin" class="${r === 'admin' ? 'an' : ''}">Ausbilder (Admin)</button>
-      <button data-act="setup-rolle" data-r="tablet" class="${r === 'tablet' ? 'an' : ''}">Werkstatt-Tablet</button>
-      <button data-act="setup-rolle" data-r="handy" class="${r === 'handy' ? 'an' : ''}">Azubi-Handy</button>
-    </div>
-    <label class="feld" for="s-repo">Daten-Repo (Besitzer/Name)</label><input id="s-repo" placeholder="besitzer/fricke-azubi-daten" value="${esc(LS.get('gh_repo') || '')}" autocapitalize="off">
-    <label class="feld" for="s-status">Status-Repo (optional, leer = Daten-Repo)</label><input id="s-status" placeholder="besitzer/fricke-azubi-status" value="${esc(LS.get('gh_repo_status') || '')}" autocapitalize="off">
-    ${r === 'admin' ? `<label class="feld" for="s-admin">Admin-Repo für Krankmeldungen (nur Ausbilder-Zugang)</label>
-      <input id="s-admin" placeholder="besitzer/fricke-azubi-admin" value="${esc(LS.get('gh_repo_admin') || '')}" autocapitalize="off">` : ''}
-    <label class="feld" for="s-token">Zugangsschlüssel (GitHub-Token)</label><input id="s-token" type="password" autocomplete="off">
-    <p class="hinweis">Der Schlüssel bleibt nur auf diesem Gerät gespeichert.</p>
-    <button class="haupt" data-act="setup-ok" style="width:100%;margin-top:12px">Anmelden</button>
-    <p id="setup-fehler" class="hinweis" style="color:var(--rot-dunkel)"></p></div>`;
+function rLogin() {
+  const e = S.einrichtung;
+  $('#v-login').innerHTML = `<div class="karte"><h2>${e ? 'Ausbilder-Konto einrichten' : 'Anmelden'}</h2>
+    ${e ? `<p class="hinweis">Einmalig: Den Einrichtungscode findest du auf dem Server in <code>data/einrichtungscode.txt</code>.</p>
+      <label class="feld" for="l-code">Einrichtungscode</label><input id="l-code" autocomplete="off" autocapitalize="off">` : ''}
+    <label class="feld" for="l-name">Benutzername</label><input id="l-name" autocomplete="username" autocapitalize="off" autocorrect="off">
+    <label class="feld" for="l-pw">Passwort</label><input id="l-pw" type="password" autocomplete="${e ? 'new-password' : 'current-password'}">
+    ${e ? `<label class="feld" for="l-pw2">Passwort wiederholen</label><input id="l-pw2" type="password" autocomplete="new-password">
+      <p class="hinweis">Mindestens 10 Zeichen. Das Ausbilder-Passwort schützt auch die Krankmeldungen.</p>` : ''}
+    <button class="haupt" data-act="${e ? 'einrichten' : 'login'}" style="width:100%;margin-top:12px">${e ? 'Konto anlegen und anmelden' : 'Anmelden'}</button>
+    <p id="l-fehler" style="color:var(--rot-dunkel)"></p></div>`;
+  if (S.einrichtung === undefined) { // einmal nachfragen, ob der Server noch eingerichtet werden muss
+    S.einrichtung = false;
+    API.req('GET', '/api/gesund').then(g => { if (g.einrichtung) { S.einrichtung = true; if (S.view === 'login') rLogin(); } }).catch(() => {});
+  }
+}
+async function anmelden(pfad, body) {
+  const f = $('#l-fehler'); f.textContent = 'Verbinde …';
+  try {
+    const r = await API.req('POST', pfad, body);
+    await zuruecksetzen();
+    LS.set('sitzung', r.token); LS.set('konto', JSON.stringify(r.konto));
+    S.einrichtung = undefined; S.view = 'heute'; $('#banner').innerHTML = '';
+    render(); await Sync.lauf();
+  } catch (e) { f.textContent = e.message; }
 }
 
 // ---------- Dialoge ----------
@@ -650,15 +591,15 @@ function setzeHaken(tag, id, e, von) {
   const k = tag + '|' + id;
   const alt = eintrag(tag, id);
   S.pending[k] = {e, von: e ? von : (alt?.von || null), t: Math.max(Date.now(), (alt?.t || 0) + 1),
-    q: verantwortlich(montag(heute())).id, g: rolle() === 'handy' ? 'handy:' + LS.get('ich') : rolle()};
+    q: ich(), g: 'konto:' + konto().benutzer};
   speichern(); render(); setSync('warte', 'Wird hochgeladen …'); Sync.bald(300);
 }
 
 function dlgAbw(id) {
-  const admin = rolle() === 'admin', handy = rolle() === 'handy';
+  const admin = rolle() === 'admin', handy = !admin;
   const alt = alleAbw().find(y => y.id === id);
   if (alt && !darfAbwBearbeiten(alt)) return;
-  const x = alt || {art: 'schule', von: heute(), bis: heute(), tage: [], azubi: handy ? LS.get('ich') : ''};
+  const x = alt || {art: 'schule', von: heute(), bis: heute(), tage: [], azubi: handy ? ich() : ''};
   const arten = admin ? ['schule', 'urlaub', 'krank'] : ['schule', 'urlaub'];
   const wahl = aktiveAzubis().concat(azubi(x.azubi) && azubi(x.azubi).aktiv === false ? [azubi(x.azubi)] : []);
   dlg.innerHTML = `<h2>${id ? 'Abwesenheit bearbeiten' : 'Abwesenheit eintragen'}</h2>
@@ -698,10 +639,12 @@ function dlgAbw(id) {
     if (bis < von) return f.textContent = '„Bis“ liegt vor „Von“.';
     if (!admin && art === 'urlaub' && !$('#w-gen').checked) return f.textContent = 'Nur genehmigten Urlaub eintragen.';
     const neu = {id: x.id || neueId(), azubi: az, art, von, bis, tage: art === 'schule' ? [...dlg.querySelectorAll('input[name=w-tag]:checked')].map(c => +c.value) : [],
-      notiz: $('#w-notiz').value.trim(), erfasst: x.erfasst || (admin ? 'admin' : handy ? 'azubi:' + LS.get('ich') : 'tablet'), t};
+      notiz: $('#w-notiz').value.trim(), erfasst: x.erfasst || (admin ? 'admin' : 'azubi:' + ich()), t};
     if (art === 'urlaub' && !admin) neu.genehmigt = true;
     if (!arbeitstage(neu)) return f.textContent = 'Im Zeitraum liegt kein Arbeitstag.';
-    if (alt && (alt.art === 'krank') !== (art === 'krank')) abwSetzen({...alt, geloescht: true, t}); // Datei wechselt
+    if (alt && (alt.art === 'krank') !== (art === 'krank')) { // wechselt zwischen Krank und Schule/Urlaub: alter Eintrag weg, neuer mit eigener ID
+      abwSetzen({...alt, geloescht: true, t}); neu.id = neueId();
+    }
     dlg.close(); abwSetzen(neu);
   };
   dlg.showModal();
@@ -753,32 +696,62 @@ function dlgAufgabe(id) {
   dlg.showModal();
 }
 
+const namensVorschlag = n => n.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+  .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9.-]+/g, '.').replace(/^\.+|\.+$/g, '');
 function dlgAzubi(id) {
   const a = azubi(id) || {name: '', aktiv: true};
+  const k = id ? kontoVon(id) : null;
+  let neueAzubiId = null; // bleibt bei erneutem Speichern nach einem Fehler gleich
   dlg.innerHTML = `<h2>${id ? 'Azubi bearbeiten' : 'Azubi hinzufügen'}</h2>
     <label class="feld" for="z-name">Name</label><input id="z-name" value="${esc(a.name)}">
     <label class="feld"><input type="checkbox" id="z-aktiv" style="width:auto;min-height:0" ${a.aktiv !== false ? 'checked' : ''}> Aktiv (nimmt am Wochenplan teil)</label>
+    <h2 style="margin-top:16px">Konto für die App</h2>
+    <label class="feld" for="z-benutzer">Anmeldename</label><input id="z-benutzer" value="${esc(k?.benutzer || '')}" autocapitalize="off" autocorrect="off" placeholder="z.B. vorname.nachname">
+    <label class="feld" for="z-pw">${k ? 'Neues Passwort (leer lassen = unverändert)' : 'Startpasswort (mindestens 8 Zeichen)'}</label><input id="z-pw" type="text" autocomplete="off" autocapitalize="off">
+    <label class="feld"><input type="checkbox" id="z-login" style="width:auto;min-height:0" ${!k || k.aktiv ? 'checked' : ''}> Anmelden erlaubt</label>
+    <p class="hinweis">Das Passwort bitte persönlich weitergeben. Der Azubi kann es danach unter Einstellungen selbst ändern.</p>
     <p id="z-fehler" style="color:var(--rot-dunkel)"></p>
     <div class="dlg-knoepfe">${id ? '<button data-x="del" class="gefahr">Löschen</button>' : ''}<button data-x="zu">Abbrechen</button><button data-x="ok" class="haupt">Speichern</button></div>`;
+  $('#z-name').oninput = () => { if (!k) $('#z-benutzer').value = namensVorschlag($('#z-name').value); };
   dlg.onclick = async e => {
     const b = e.target.closest('[data-x]'); if (!b) return;
     if (b.dataset.x === 'zu') return dlg.close();
     if (b.dataset.x === 'del') {
       dlg.close();
-      if (await frage(`${a.name} löschen? Bei Azubis, die gegangen sind, besser „Aktiv“ abwählen, damit der Verlauf die Namen behält.`, 'Löschen', true)) {
+      if (await frage(`${a.name} löschen? Das Konto wird ebenfalls gelöscht. Bei Azubis, die gegangen sind, besser „Aktiv“ und „Anmelden erlaubt“ abwählen, damit der Verlauf die Namen behält.`, 'Löschen', true)) {
         S.daten.azubis = S.daten.azubis.filter(x => x.id !== id);
         S.daten.aufgaben.forEach(x => { if (x.zustaendig === id) x.zustaendig = null; });
-        for (const k of Object.keys(S.daten.wochen)) if (S.daten.wochen[k] === id) delete S.daten.wochen[k];
+        for (const w of Object.keys(S.daten.wochen)) if (S.daten.wochen[w] === id) delete S.daten.wochen[w];
         markDirty();
+        if (k) API.req('POST', '/api/konto-loeschen', {id: k.id}).then(() => Sync.lauf()).catch(err => banner('Konto nicht gelöscht: ' + err.message, true));
       }
       return;
     }
-    const name = $('#z-name').value.trim();
-    if (!name) return $('#z-fehler').textContent = 'Bitte einen Namen eingeben.';
+    const f = $('#z-fehler'), name = $('#z-name').value.trim(), benutzer = $('#z-benutzer').value.trim(), pw = $('#z-pw').value;
+    if (!name) return f.textContent = 'Bitte einen Namen eingeben.';
+    if (benutzer && !/^[\w.-]{3,40}$/.test(benutzer)) return f.textContent = 'Anmeldename: 3 bis 40 Zeichen, nur Buchstaben ohne Umlaute, Ziffern, Punkt, Strich.';
+    if (benutzer && !k && pw.length < 8) return f.textContent = 'Bitte ein Startpasswort mit mindestens 8 Zeichen vergeben.';
+    if (pw && pw.length < 8) return f.textContent = 'Passwort: mindestens 8 Zeichen.';
+    let azId = id;
     if (id) Object.assign(a, {name, aktiv: $('#z-aktiv').checked});
-    else S.daten.azubis.push({id: neueId(), name, aktiv: $('#z-aktiv').checked});
+    else {
+      azId = neueAzubiId ??= neueId();
+      const vorhanden = azubi(azId);
+      if (vorhanden) Object.assign(vorhanden, {name, aktiv: $('#z-aktiv').checked});
+      else S.daten.azubis.push({id: azId, name, aktiv: $('#z-aktiv').checked});
+    }
     if (!S.daten.rotation.start) S.daten.rotation.start = montag(heute());
-    dlg.close(); markDirty();
+    markDirty();
+    if (benutzer) { // Konten nur online: der Server muss den Azubi schon kennen
+      f.textContent = 'Speichere Konto …';
+      try {
+        await Sync.lauf();
+        if (S.dirty) throw new Error('Stammdaten noch nicht gespeichert (keine Verbindung?). Bitte später erneut speichern.');
+        await API.req('POST', '/api/konto', {id: k?.id, benutzer, passwort: pw || undefined, azubiId: azId, aktiv: $('#z-login').checked});
+        await Sync.lauf();
+      } catch (err) { f.textContent = err.message; return; }
+    }
+    dlg.close();
   };
   dlg.showModal();
 }
@@ -803,33 +776,32 @@ document.addEventListener('click', async e => {
       const i = +d.i, j = d.act === 'hoch' ? i - 1 : i + 1, az = S.daten.azubis;
       [az[i], az[j]] = [az[j], az[i]]; markDirty(); break;
     }
-    case 'setup-rolle': S.setupRolle = d.r; rSetup(); break;
-    case 'setup-ok': {
-      const repo = $('#s-repo').value.trim(), token = $('#s-token').value.trim(), st = $('#s-status').value.trim();
-      const f = $('#setup-fehler');
-      if (!S.setupRolle) return f.textContent = 'Bitte auswählen, wer das Gerät nutzt.';
-      if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return f.textContent = 'Repo bitte als besitzer/name angeben.';
-      if (st && !/^[\w.-]+\/[\w.-]+$/.test(st)) return f.textContent = 'Status-Repo bitte als besitzer/name angeben.';
-      const ad = S.setupRolle === 'admin' ? ($('#s-admin')?.value.trim() || '') : '';
-      if (ad && !/^[\w.-]+\/[\w.-]+$/.test(ad)) return f.textContent = 'Admin-Repo bitte als besitzer/name angeben.';
-      if (!token) return f.textContent = 'Bitte den Zugangsschlüssel eingeben.';
-      LS.set('gh_repo', repo); LS.set('gh_token', token); st ? LS.set('gh_repo_status', st) : LS.del('gh_repo_status');
-      ad ? LS.set('gh_repo_admin', ad) : LS.del('gh_repo_admin');
-      f.textContent = 'Verbinde …';
-      try { await GH.head(repo); } catch (err) { LS.del('gh_token'); return f.textContent = 'Verbindung fehlgeschlagen: ' + fehlerText(err); }
-      LS.set('rolle', S.setupRolle); S.view = rolle() === 'handy' ? 'einst' : 'heute'; render(); Sync.lauf(); break;
+    case 'login':
+      anmelden('/api/login', {benutzer: $('#l-name').value.trim(), passwort: $('#l-pw').value}); break;
+    case 'einrichten': {
+      const f = $('#l-fehler');
+      if ($('#l-pw').value !== $('#l-pw2').value) { f.textContent = 'Die Passwörter stimmen nicht überein.'; break; }
+      anmelden('/api/einrichten', {code: $('#l-code').value.trim(), benutzer: $('#l-name').value.trim(), passwort: $('#l-pw').value}); break;
+    }
+    case 'passwort': {
+      const m = $('#p-meldung'); m.style.color = 'var(--rot-dunkel)';
+      if ($('#p-neu').value !== $('#p-neu2').value) { m.textContent = 'Die neuen Passwörter stimmen nicht überein.'; break; }
+      try {
+        await API.req('POST', '/api/passwort', {alt: $('#p-alt').value, neu: $('#p-neu').value});
+        ['#p-alt', '#p-neu', '#p-neu2'].forEach(s => $(s).value = '');
+        m.style.color = 'var(--gruen)'; m.textContent = 'Passwort geändert.';
+      } catch (err) { m.textContent = err.message; }
+      break;
     }
     case 'abmelden':
-      if (S.dirty || offeneZahl()) { if (!await frage('Es sind noch nicht alle Änderungen hochgeladen. Trotzdem abmelden?', 'Abmelden', true)) break; }
-      else if (!await frage('Von diesem Gerät abmelden? Der Zugangsschlüssel wird gelöscht.', 'Abmelden', true)) break;
-      ['gh_token', 'rolle', 'ich'].forEach(k => LS.del(k));
-      Object.assign(S, {daten: leer(), datenSha: null, dirty: false, status: {}, pending: {}, konflikt: null,
-        abw: {sha: null, e: {}}, pendingAbw: {}, krank: {sha: null, e: {}}, pendingKrank: {}});
-      await speichern(); $('#banner').innerHTML = ''; render(); setSync('warte', 'Nicht angemeldet'); break;
-    case 'konflikt-github':
-      S.dirty = false; S.konflikt = null; S.datenSha = null; $('#banner').innerHTML = ''; Sync.lauf(); break;
+      if (S.dirty || offeneZahl()) { if (!await frage('Es sind noch nicht alle Änderungen gespeichert. Trotzdem abmelden? Sie gehen dann verloren.', 'Abmelden', true)) break; }
+      else if (!await frage('Von diesem Gerät abmelden?', 'Abmelden', true)) break;
+      API.req('POST', '/api/logout').catch(() => {});
+      await abmeldenLokal(); break;
+    case 'konflikt-server':
+      S.dirty = false; S.konflikt = null; S.datenVersion = -1; $('#banner').innerHTML = ''; Sync.lauf(); break;
     case 'konflikt-geraet':
-      S.datenSha = S.konflikt; S.konflikt = null; $('#banner').innerHTML = ''; Sync.lauf(); break;
+      S.erzwingen = true; S.konflikt = null; $('#banner').innerHTML = ''; Sync.lauf(); break;
     case 'export': {
       const inhalt = JSON.stringify({art: 'fricke-azubi-sicherung', erstellt: new Date().toISOString(), daten: S.daten, status: S.status}, null, 1);
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([inhalt], {type: 'text/plain'}));
@@ -838,10 +810,12 @@ document.addEventListener('click', async e => {
     case 'import': $('#importdatei').click(); break;
   }
 });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && S.view === 'login' && e.target.closest('#v-login')) $('#v-login button.haupt')?.click();
+});
 document.addEventListener('change', async e => {
   const t = e.target;
   if (t.dataset.act === 'woche-wahl') { if (t.value) S.daten.wochen[t.dataset.mo] = t.value; else delete S.daten.wochen[t.dataset.mo]; markDirty(); }
-  if (t.dataset.act === 'ich') { t.value ? LS.set('ich', t.value) : LS.del('ich'); render(); }
   if (t.id === 'importdatei' && t.files[0]) {
     try {
       const j = JSON.parse(await t.files[0].text());

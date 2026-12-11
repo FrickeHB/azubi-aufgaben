@@ -1,0 +1,13 @@
+# Start auf dem T740: docker compose up -d --build
+services:
+  azubi:
+    build: .
+    container_name: azubi-server
+    restart: unless-stopped
+    environment:
+      - ORIGINS=https://frickehb.github.io
+      - TZ=Europe/Berlin
+    volumes:
+      - ./data:/data
+    ports:
+      - "127.0.0.1:8790:8790"
