@@ -67,7 +67,8 @@ Platzhalter in `<spitzen Klammern>` beim Start eines neuen Projekts ersetzen.
 
 ## Design
 
-- Farben als CSS-Variablen in `:root`. Hausfarbe aus dem Logo bzw. App-Symbol gemessen, nicht geraten. Aktuell `#FF3300` vorläufig aus dem Fricke-Teamplaner übernommen, Logo fehlt noch.
+- Farben als CSS-Variablen in `:root`. Hausfarbe aus dem Logo bzw. App-Symbol gemessen, nicht geraten. Hausfarbe `#FF3300` = Füllfarbe des Fricke-Logos (`src/assets/fricke-logo.svg`, entnommen aus `../Teamplaner/Fricke_Schichtplaner.html`, beim Build über `%%LOGO%%` eingesetzt).
+- Fricke-Design wie im Schichtplaner: weißer Kopf mit Logo, Trennstrich und Titel, 3 px orangefarbene Unterlinie; Hintergrund `#f4f4f4`, Text `#1a1a1a`; weiße Karten, Radius 10 px, Schatten `0 2px 12px rgba(0,0,0,.07)`; KW als orangefarbenes Kästchen; aktiver Reiter orange. Schrift „DM Sans“ nur, wenn auf dem Gerät vorhanden (kein Google-Fonts-CDN), sonst Helvetica/Arial.
 - Statusfarben fest: verfügbar grün, belegt Hausfarbe/rot, vorgemerkt blau, Werkstatt orange, überfällig dunkelrot mit Schild.
 - Große Touch-Ziele (Knöpfe mindestens 48 px hoch), Schrift 17 px.
 - Auf der Übersicht nur das Nötigste (z.B. Kennzeichen und Km-Stand). Was der Nutzer nicht braucht, fliegt raus.

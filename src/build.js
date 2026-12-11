@@ -24,7 +24,9 @@ const PWA = `<link rel="manifest" href="manifest.json">
 
 let html = fs.readFileSync(path.join(SRC, 'app.html'), 'utf8')
   .replace('%%VERSION%%', version)
-  .replace('<!--PWA-->', PWA);
+  .replace('<!--PWA-->', PWA)
+  .replace('%%LOGO%%', fs.readFileSync(path.join(SRC, 'assets', 'fricke-logo.svg'), 'utf8').trim()
+    .replace('<svg ', '<svg class="logo" role="img" aria-label="Fricke" '));
 fs.writeFileSync(path.join(OUT, 'index.html'), html);
 
 for (const f of ['icon-192.png', 'icon-512.png']) fs.copyFileSync(path.join(SRC, 'assets', f), path.join(OUT, f));
@@ -35,7 +37,7 @@ fs.writeFileSync(path.join(OUT, 'manifest.json'), JSON.stringify({
   start_url: './',
   scope: './',
   display: 'standalone',
-  background_color: '#f4f4f6',
+  background_color: '#f4f4f4',
   theme_color: '#FF3300',
   lang: 'de',
   icons: [
