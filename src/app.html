@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FF3300">
+<title>Azubi-Aufgaben</title>
+<!--PWA-->
+<style>
+:root{
+  /* Hausfarbe vorläufig aus dem Fricke-Teamplaner übernommen, nicht aus dem Logo gemessen */
+  --haus:#FF3300; --haus-dunkel:#cc2900;
+  --gruen:#2e7d32; --gruen-hell:#e8f5e9;
+  --blau:#1565c0; --orange:#e65100;
+  --rot-dunkel:#8b0000; --rot-hell:#fdecea;
+  --text:#1d1d1f; --grau:#6b6b70; --linie:#dcdce0; --flaeche:#f4f4f6; --weiss:#fff;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--flaeche);color:var(--text);font:17px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:var(--haus);color:#fff;padding:12px 16px calc(12px) 16px;padding-top:calc(12px + env(safe-area-inset-top));display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:5}
+header h1{font-size:20px;margin:0;flex:1;line-height:1.2}
+header h1 small{display:block;font-size:13px;font-weight:400;opacity:.9}
+#sync{font-size:13px;display:flex;align-items:center;gap:6px;background:rgba(0,0,0,.18);padding:6px 10px;border-radius:20px;border:0;color:#fff;min-height:36px}
+#sync i{width:10px;height:10px;border-radius:50%;background:#7CFC00;display:inline-block}
+#sync.warte i{background:#ffd54f}#sync.fehler i{background:#fff;outline:2px solid #000}
+main{max-width:820px;margin:0 auto;padding:12px 12px 100px}
+.banner{background:#fff3cd;border:1px solid #e0c36a;border-radius:10px;padding:12px;margin:0 0 12px}
+.banner.rot{background:var(--rot-hell);border-color:var(--rot-dunkel)}
+.banner .knoepfe{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.karte{background:var(--weiss);border-radius:12px;padding:14px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+h2{font-size:19px;margin:4px 0 10px}
+button,.knopf{font:inherit;min-height:48px;padding:10px 16px;border-radius:10px;border:1px solid var(--linie);background:#fff;color:var(--text);cursor:pointer}
+button.haupt{background:var(--haus);border-color:var(--haus);color:#fff;font-weight:600}
+button.gefahr{color:var(--rot-dunkel);border-color:var(--rot-dunkel)}
+button:disabled{opacity:.5}
+input,select,textarea{font:inherit;width:100%;min-height:48px;padding:10px;border:1px solid var(--linie);border-radius:10px;background:#fff}
+textarea{min-height:80px}
+label.feld{display:block;margin:10px 0 4px;font-weight:600;font-size:15px}
+.hinweis{color:var(--grau);font-size:14px}
+.zeile{display:flex;gap:8px;align-items:center}
+.zeile>*{flex:1}
+.verantwortlich{background:var(--weiss);border-left:6px solid var(--haus);border-radius:12px;padding:12px 14px;margin-bottom:12px}
+.verantwortlich b{font-size:21px}
+.datumnav{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.datumnav .titel{flex:1;text-align:center;font-weight:600}
+.datumnav button{min-width:56px}
+.fortschritt{height:10px;background:var(--linie);border-radius:5px;overflow:hidden;margin-top:8px}
+.fortschritt span{display:block;height:100%;background:var(--gruen)}
+.task{display:flex;width:100%;text-align:left;gap:12px;align-items:flex-start;background:#fff;border:1px solid var(--linie);border-left:6px solid var(--linie);border-radius:12px;padding:12px;margin-bottom:8px}
+.task .haken{width:32px;height:32px;flex:none;border-radius:50%;border:2px solid var(--grau);display:flex;align-items:center;justify-content:center;font-weight:700}
+.task .inhalt{flex:1}
+.task small{display:block;color:var(--grau);font-size:14px}
+.task.ok{border-left-color:var(--gruen);background:var(--gruen-hell)}
+.task.ok .haken{background:var(--gruen);border-color:var(--gruen);color:#fff}
+.task.ueber{border-left-color:var(--rot-dunkel);background:var(--rot-hell)}
+.task.meins{border-left-color:var(--blau)}
+.schild{background:var(--rot-dunkel);color:#fff;font-size:13px;font-weight:700;padding:3px 8px;border-radius:6px;flex:none}
+.erl{color:var(--gruen)!important;font-weight:600}
+.liste .eintrag{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--linie);padding:8px 0}
+.liste .eintrag:last-child{border-bottom:0}
+.liste .eintrag .inhalt{flex:1}
+.liste .eintrag button{min-width:48px;padding:8px 12px}
+.inaktiv{opacity:.55}
+.tag{display:flex;width:100%;align-items:center;gap:10px;text-align:left;margin-bottom:6px}
+.tag .wert{font-weight:700}
+.tag.voll{border-left:6px solid var(--gruen)}.tag.teil{border-left:6px solid var(--orange)}.tag.null{border-left:6px solid var(--rot-dunkel)}.tag.zukunft{border-left:6px solid var(--linie)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips label{display:flex;align-items:center;justify-content:center;min-width:52px;min-height:48px;border:1px solid var(--linie);border-radius:10px;cursor:pointer;background:#fff}
+.chips input{display:none}
+.chips label:has(input:checked){background:var(--haus);color:#fff;border-color:var(--haus)}
+.wahl{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.wahl button.an{background:var(--blau);border-color:var(--blau);color:#fff}
+nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--linie);display:flex;padding-bottom:env(safe-area-inset-bottom);z-index:5}
+nav button{flex:1;border:0;border-radius:0;min-height:58px;font-size:13px;padding:6px 2px;background:#fff}
+nav button.an{color:var(--haus);font-weight:700;box-shadow:inset 0 3px 0 var(--haus)}
+dialog{border:0;border-radius:14px;padding:16px;width:min(560px,94vw);max-height:90vh}
+dialog::backdrop{background:rgba(0,0,0,.4)}
+dialog h2{margin-top:0}
+.dlg-knoepfe{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+.dlg-knoepfe button{flex:1}
+footer{text-align:center;color:var(--grau);font-size:12px;margin-top:20px}
+.versteckt{display:none!important}
+body:not(.admin) .only-admin{display:none!important}
+body.admin .no-admin{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <h1>Azubi-Aufgaben<small>Fricke Nutzfahrzeuge Service · Bremen</small></h1>
+  <button id="sync" data-act="sync" title="Jetzt abgleichen"><i></i><span>…</span></button>
+</header>
+<main>
+  <div id="banner"></div>
+  <section id="v-setup" class="versteckt"></section>
+  <section id="v-heute" class="versteckt"></section>
+  <section id="v-verlauf" class="versteckt"></section>
+  <section id="v-aufgaben" class="versteckt"></section>
+  <section id="v-azubis" class="versteckt"></section>
+  <section id="v-plan" class="versteckt"></section>
+  <section id="v-einst" class="versteckt"></section>
+  <footer>Stand %%VERSION%%</footer>
+</main>
+<nav id="nav"></nav>
+<dialog id="dlg"></dialog>
+
+<script>
+'use strict';
+// ---------- Hilfen ----------
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const neueId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+const pad = n => String(n).padStart(2, '0');
+const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const ausIso = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d, 12); };
+const heute = () => iso(new Date());
+const plusTage = (s, n) => { const d = ausIso(s); d.setDate(d.getDate() + n); return iso(d); };
+const wochentag = s => { const w = ausIso(s).getDay(); return w === 0 ? 7 : w; }; // 1 = Mo … 7 = So
+const montag = s => plusTage(s, 1 - wochentag(s));
+const monat = s => s.slice(0, 7);
+const tageZwischen = (a, b) => Math.round((ausIso(b) - ausIso(a)) / 864e5);
+const TAGE = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+const datumLang = s => ausIso(s).toLocaleDateString('de-DE', {weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric'});
+const datumKurz = s => ausIso(s).toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit'});
+const uhrzeit = t => new Date(t).toLocaleTimeString('de-DE', {hour: '2-digit', minute: '2-digit'});
+function kw(s) { // ISO-Kalenderwoche
+  const d = ausIso(s); d.setDate(d.getDate() + 4 - (d.getDay() || 7));
+  const j = new Date(d.getFullYear(), 0, 1, 12);
+  return Math.ceil(((d - j) / 864e5 + 1) / 7);
+}
+
+// localStorage mit Fallback (Fricke-IT-Regel 9)
+const LS = {
+  m: {},
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return this.m[k] ?? null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { this.m[k] = v; } },
+  del(k) { try { localStorage.removeItem(k); } catch (e) { delete this.m[k]; } },
+};
+const rolle = () => LS.get('rolle'); // admin | tablet | handy
+
+// ---------- IndexedDB ----------
+const DB = {
+  db: null, mem: new Map(), aus: false,
+  open() {
+    return new Promise(res => {
+      let req;
+      try { req = indexedDB.open('fricke-azubi', 1); } catch (e) { this.aus = true; return res(); }
+      req.onupgradeneeded = () => { req.result.createObjectStore('kv'); };
+      req.onblocked = () => banner('Die App ist in einem anderen Tab noch offen. Bitte den anderen Tab schließen.', true);
+      req.onsuccess = () => {
+        this.db = req.result;
+        this.db.onversionchange = () => { this.db.close(); banner('Neue Version geladen. Bitte die Seite neu laden.', true); };
+        res();
+      };
+      req.onerror = () => { this.aus = true; res(); };
+    });
+  },
+  tx(mode, fn) {
+    return new Promise((res, rej) => {
+      const t = this.db.transaction('kv', mode); const st = t.objectStore('kv');
+      const r = fn(st); t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error);
+    });
+  },
+  async get(k) { return this.aus ? this.mem.get(k) : this.tx('readonly', s => s.get(k)); },
+  async put(k, v) { if (this.aus) { this.mem.set(k, v); return; } return this.tx('readwrite', s => s.put(v, k)); },
+  async del(k) { if (this.aus) { this.mem.delete(k); return; } return this.tx('readwrite', s => s.delete(k)); },
+  async all() {
+    if (this.aus) return Object.fromEntries(this.mem);
+    const keys = await this.tx('readonly', s => s.getAllKeys()); const vals = await this.tx('readonly', s => s.getAll());
+    return Object.fromEntries(keys.map((k, i) => [k, vals[i]]));
+  },
+};
+
+// ---------- Zustand ----------
+const leer = () => ({version: 1, azubis: [], aufgaben: [], rotation: {start: null}, wochen: {}, geaendert: null});
+const S = {
+  daten: leer(), datenSha: null, dirty: false, aenderung: 0,
+  status: {},   // 'YYYY-MM' -> {sha, e: {'YYYY-MM-DD|aufgabeId': {e, von, t, q, g}}}
+  pending: {},  // nur Azubi-Geräte: noch nicht hochgeladene Haken
+  tag: heute(), woche: montag(heute()), view: 'heute', konflikt: null,
+};
+const azubi = id => S.daten.azubis.find(a => a.id === id);
+const azubiName = id => azubi(id)?.name || '–';
+const aktiveAzubis = () => S.daten.azubis.filter(a => a.aktiv !== false);
+
+function verantwortlich(mo) {
+  const fest = S.daten.wochen[mo];
+  if (fest && azubi(fest)) return {id: fest, fest: true};
+  return {id: autoVerantwortlich(mo), fest: false};
+}
+function autoVerantwortlich(mo) {
+  const liste = aktiveAzubis(); const start = S.daten.rotation.start;
+  if (!liste.length || !start) return null;
+  const n = Math.floor(tageZwischen(start, mo) / 7);
+  return liste[((n % liste.length) + liste.length) % liste.length].id;
+}
+function aufgabenFuer(tag) {
+  const wt = wochentag(tag);
+  return S.daten.aufgaben.filter(a => a.aktiv !== false && (a.art === 'einmalig'
+    ? a.datum === tag
+    : (a.tage || [1, 2, 3, 4, 5]).includes(wt) && (!a.ab || a.ab <= tag)));
+}
+function eintrag(tag, id) {
+  const k = tag + '|' + id;
+  return S.pending[k] || S.status[monat(tag)]?.e?.[k] || null;
+}
+const erledigt = (tag, id) => !!eintrag(tag, id)?.e;
+function ueberfaellig(stichtag) {
+  return S.daten.aufgaben.filter(a => a.aktiv !== false && a.art === 'einmalig' && a.datum < stichtag && !erledigt(a.datum, a.id))
+    .sort((a, b) => a.datum.localeCompare(b.datum));
+}
+function darfAbhaken() {
+  const r = rolle();
+  if (r === 'tablet') return true;
+  if (r === 'handy') return !!LS.get('ich') && LS.get('ich') === verantwortlich(montag(heute())).id;
+  return false;
+}
+function benoetigteMonate() {
+  const m = new Set([monat(heute()), monat(plusTage(heute(), -31)), monat(S.tag), monat(S.woche), monat(plusTage(S.woche, 6))]);
+  S.daten.aufgaben.forEach(a => { if (a.art === 'einmalig' && a.datum && a.datum < heute()) m.add(monat(a.datum)); });
+  return [...m];
+}
+
+// ---------- GitHub (Git-Data-API) ----------
+const GH = {
+  api: () => LS.get('gh_api') || 'https://api.github.com',
+  async req(method, repo, pfad, body) {
+    let r;
+    try {
+      r = await fetch(`${this.api()}/repos/${repo}${pfad}`, {
+        method, cache: 'no-store',
+        headers: {Authorization: 'Bearer ' + LS.get('gh_token'), Accept: 'application/vnd.github+json', ...(body ? {'Content-Type': 'application/json'} : {})},
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } catch (e) { const f = new Error('offline'); f.offline = true; throw f; }
+    if (!r.ok) { const f = new Error('HTTP ' + r.status); f.status = r.status; f.repo = repo; throw f; }
+    return r.status === 204 ? null : r.json();
+  },
+  async head(repo) {
+    const ref = await this.req('GET', repo, '/git/ref/heads/main');
+    const c = await this.req('GET', repo, '/git/commits/' + ref.object.sha);
+    const t = await this.req('GET', repo, `/git/trees/${c.tree.sha}?recursive=1`);
+    const files = {}; t.tree.forEach(x => { if (x.type === 'blob') files[x.path] = x.sha; });
+    return {commit: ref.object.sha, tree: c.tree.sha, files};
+  },
+  async text(repo, sha) {
+    const b = await this.req('GET', repo, '/git/blobs/' + sha);
+    return new TextDecoder().decode(Uint8Array.from(atob(b.content.replace(/\s/g, '')), c => c.charCodeAt(0)));
+  },
+  // aenderungen: {pfad: text}; gibt {commit, shas} zurück, 422 wird an den Aufrufer weitergereicht
+  async commit(repo, head, aenderungen, nachricht) {
+    const tree = [], shas = {};
+    for (const [path, content] of Object.entries(aenderungen)) {
+      const b = await this.req('POST', repo, '/git/blobs', {content, encoding: 'utf-8'});
+      shas[path] = b.sha; tree.push({path, mode: '100644', type: 'blob', sha: b.sha});
+    }
+    const t = await this.req('POST', repo, '/git/trees', {base_tree: head.tree, tree});
+    const c = await this.req('POST', repo, '/git/commits', {message: nachricht, tree: t.sha, parents: [head.commit]});
+    await this.req('PATCH', repo, '/git/refs/heads/main', {sha: c.sha});
+    return {commit: c.sha, shas};
+  },
+};
+
+// ---------- Abgleich ----------
+const Sync = {
+  timer: null, laeuft: false, nochmal: false,
+  stamm: () => LS.get('gh_repo'),
+  statusRepo: () => LS.get('gh_repo_status') || LS.get('gh_repo'),
+  bereit: () => !!(LS.get('gh_token') && LS.get('gh_repo') && rolle()),
+  bald(ms = 1500) { clearTimeout(this.timer); this.timer = setTimeout(() => this.lauf(), ms); },
+  async lauf() {
+    if (!this.bereit()) return;
+    if (this.laeuft) { this.nochmal = true; return; }
+    this.laeuft = true; setSync('warte', 'Abgleich …');
+    try {
+      if (rolle() === 'admin' && S.dirty && !S.konflikt) await this.up();
+      if (rolle() !== 'admin' && Object.keys(S.pending).length) await this.upStatus();
+      await this.check();
+      const offen = (S.dirty || Object.keys(S.pending).length) ? 'Nicht alles hochgeladen' : 'Aktuell ' + uhrzeit(Date.now());
+      setSync(S.konflikt ? 'fehler' : (offen.startsWith('Nicht') ? 'warte' : 'ok'), S.konflikt ? 'Konflikt' : offen);
+    } catch (e) {
+      setSync(e.offline ? 'warte' : 'fehler', fehlerText(e));
+      if (!e.offline) console.warn(e);
+    } finally {
+      this.laeuft = false;
+      if (this.nochmal) { this.nochmal = false; this.bald(200); }
+    }
+  },
+  async check() {
+    const h = await GH.head(this.stamm());
+    const sha = h.files['daten.json'] || null;
+    if (sha && sha !== S.datenSha) {
+      if (S.dirty) zeigeKonflikt(sha);
+      else { S.daten = Object.assign(leer(), JSON.parse(await GH.text(this.stamm(), sha))); S.datenSha = sha; await speichern(); }
+    }
+    const hs = this.statusRepo() === this.stamm() ? h : await GH.head(this.statusRepo());
+    for (const m of benoetigteMonate()) await this.ladeMonat(m, hs);
+    await speichern(); render();
+  },
+  async ladeMonat(m, hs) {
+    const sha = hs.files[`status/${m}.json`];
+    if (!sha || S.status[m]?.sha === sha) return;
+    const remote = JSON.parse(await GH.text(this.statusRepo(), sha));
+    S.status[m] = {sha, e: remote.e || {}};
+  },
+  async up() {
+    for (let i = 0; i < 4; i++) {
+      const h = await GH.head(this.stamm());
+      const sha = h.files['daten.json'] || null;
+      if (sha && sha !== S.datenSha) { zeigeKonflikt(sha); return; }
+      const stand = S.aenderung;
+      S.daten.geaendert = new Date().toISOString();
+      try {
+        const r = await GH.commit(this.stamm(), h, {'daten.json': JSON.stringify(S.daten, null, 1)}, 'Stammdaten geändert');
+        S.datenSha = r.shas['daten.json'];
+        if (S.aenderung === stand) S.dirty = false;
+        await speichern(); return;
+      } catch (e) { if (e.status !== 422) throw e; }
+    }
+    throw new Error('Hochladen nach mehreren Versuchen nicht möglich');
+  },
+  async upStatus() {
+    const snap = {...S.pending};
+    const proMonat = {};
+    for (const [k, v] of Object.entries(snap)) (proMonat[monat(k)] ??= {})[k] = v;
+    for (let i = 0; i < 4; i++) {
+      const h = await GH.head(this.statusRepo());
+      const neu = {}, texte = {};
+      for (const [m, eintraege] of Object.entries(proMonat)) {
+        const sha = h.files[`status/${m}.json`];
+        const remote = sha ? JSON.parse(await GH.text(this.statusRepo(), sha)) : {e: {}};
+        const e = remote.e || {};
+        for (const [k, v] of Object.entries(eintraege)) if (!e[k] || e[k].t <= v.t) e[k] = v; // neuerer Stand gewinnt
+        neu[m] = e; texte[`status/${m}.json`] = JSON.stringify({e}, null, 1);
+      }
+      try {
+        const r = await GH.commit(this.statusRepo(), h, texte, 'Aufgaben abgehakt');
+        for (const m of Object.keys(neu)) S.status[m] = {sha: r.shas[`status/${m}.json`], e: neu[m]};
+        for (const [k, v] of Object.entries(snap)) if (S.pending[k] && S.pending[k].t === v.t) delete S.pending[k];
+        await speichern(); return;
+      } catch (e) { if (e.status !== 422) throw e; }
+    }
+    throw new Error('Hochladen nach mehreren Versuchen nicht möglich');
+  },
+};
+function fehlerText(e) {
+  if (e.offline) return 'Offline, wird nachgeholt';
+  if (e.status === 401) return 'Token ungültig';
+  if (e.status === 403 || e.status === 404) return 'Kein Zugriff auf ' + (e.repo || 'Repo');
+  if (e.status === 409) return 'Repo ist leer';
+  return e.message || 'Fehler';
+}
+function markDirty() {
+  S.dirty = true; S.aenderung++;
+  speichern(); render(); setSync('warte', 'Wird gespeichert …'); Sync.bald();
+}
+async function speichern() {
+  await DB.put('zustand', {daten: S.daten, datenSha: S.datenSha, dirty: S.dirty, status: S.status, pending: S.pending});
+}
+async function laden() {
+  const z = await DB.get('zustand');
+  if (z) Object.assign(S, {daten: Object.assign(leer(), z.daten), datenSha: z.datenSha, dirty: z.dirty, status: z.status || {}, pending: z.pending || {}});
+}
+function setSync(art, text) { const b = $('#sync'); b.className = art; b.querySelector('span').textContent = text; }
+function banner(text, rot) { $('#banner').innerHTML = `<div class="banner ${rot ? 'rot' : ''}">${esc(text)}</div>`; }
+function zeigeKonflikt(sha) {
+  S.konflikt = sha;
+  $('#banner').innerHTML = `<div class="banner rot"><b>Auf GitHub liegt ein anderer Stand</b> (z.B. von einem zweiten Gerät).
+    Welcher Stand soll gelten?<div class="knoepfe"><button data-act="konflikt-github">GitHub-Stand übernehmen</button>
+    <button data-act="konflikt-geraet" class="haupt">Dieses Gerät hochladen</button></div></div>`;
+}
+
+// ---------- Darstellung ----------
+const VIEWS = {
+  admin: [['heute', 'Heute'], ['verlauf', 'Verlauf'], ['aufgaben', 'Aufgaben'], ['azubis', 'Azubis'], ['plan', 'Plan'], ['einst', 'Optionen']],
+  andere: [['heute', 'Heute'], ['einst', 'Einstellungen']],
+};
+function render() {
+  document.body.classList.toggle('admin', rolle() === 'admin');
+  const views = Sync.bereit() ? VIEWS[rolle() === 'admin' ? 'admin' : 'andere'] : [];
+  if (!Sync.bereit()) S.view = 'setup';
+  else if (!views.some(v => v[0] === S.view)) S.view = 'heute';
+  $('#nav').innerHTML = views.map(([k, t]) => `<button data-act="view" data-v="${k}" class="${S.view === k ? 'an' : ''}">${t}</button>`).join('');
+  document.querySelectorAll('main section').forEach(s => s.classList.toggle('versteckt', s.id !== 'v-' + S.view));
+  ({setup: rSetup, heute: rHeute, verlauf: rVerlauf, aufgaben: rAufgaben, azubis: rAzubis, plan: rPlan, einst: rEinst})[S.view]();
+}
+
+function taskHtml(a, tag, extra = '') {
+  const ein = eintrag(tag, a.id); const ok = !!ein?.e;
+  const meins = rolle() === 'handy' && a.zustaendig && a.zustaendig === LS.get('ich');
+  const ueber = !ok && a.art === 'einmalig' && a.datum < heute();
+  const kl = ok ? 'ok' : ueber ? 'ueber' : meins ? 'meins' : '';
+  return `<button class="task ${kl}" data-act="task" data-tag="${tag}" data-id="${a.id}">
+    <span class="haken">${ok ? '✓' : ''}</span>
+    <span class="inhalt"><b>${esc(a.titel)}</b>
+      ${a.beschreibung ? `<small>${esc(a.beschreibung)}</small>` : ''}
+      <small>Zuständig: ${a.zustaendig ? esc(azubiName(a.zustaendig)) : 'Wochenverantwortlicher teilt ein'}${a.art === 'einmalig' ? ' · einmalig' : ''}${extra}</small>
+      ${ok ? `<small class="erl">Erledigt von ${esc(azubiName(ein.von))} um ${uhrzeit(ein.t)}</small>` : ''}
+    </span>${ueber ? `<span class="schild">Überfällig</span>` : ''}</button>`;
+}
+
+function rHeute() {
+  const admin = rolle() === 'admin';
+  const tag = admin ? S.tag : heute();
+  const v = verantwortlich(montag(tag));
+  const liste = aufgabenFuer(tag);
+  const ueber = tag === heute() ? ueberfaellig(tag) : [];
+  const fertig = liste.filter(a => erledigt(tag, a.id)).length;
+  let h = '';
+  if (admin) h += `<div class="datumnav"><button data-act="tag" data-d="-1" aria-label="Vortag">◀</button>
+    <div class="titel">${datumLang(tag)}${tag === heute() ? ' (heute)' : ''}</div>
+    <button data-act="tag" data-d="1" aria-label="Folgetag">▶</button></div>
+    ${tag !== heute() ? '<button data-act="tag" data-d="0" style="width:100%;margin-bottom:12px">Zu heute springen</button>' : ''}`;
+  else h += `<h2>${datumLang(tag)}</h2>`;
+  h += `<div class="verantwortlich">Verantwortlich in KW ${kw(tag)}:<br><b>${v.id ? esc(azubiName(v.id)) : 'noch niemand eingetragen'}</b>
+    <div class="hinweis">${liste.length ? `${fertig} von ${liste.length} Aufgaben erledigt` : 'Keine Aufgaben an diesem Tag'}</div>
+    ${liste.length ? `<div class="fortschritt"><span style="width:${Math.round(fertig / liste.length * 100)}%"></span></div>` : ''}</div>`;
+  if (rolle() === 'handy' && !LS.get('ich')) h += `<div class="banner">Bitte unter <b>Einstellungen</b> auswählen, wem dieses Handy gehört.</div>`;
+  else if (!admin && !darfAbhaken()) h += `<div class="banner">Abhaken kann nur der Wochenverantwortliche (${esc(azubiName(v.id))}).</div>`;
+  if (ueber.length) h += `<h2>Überfällig</h2>` + ueber.map(a => taskHtml(a, a.datum, ' · fällig am ' + datumKurz(a.datum))).join('');
+  if (liste.length) h += `<h2>Aufgaben</h2>` + liste.map(a => taskHtml(a, tag)).join('');
+  $('#v-heute').innerHTML = h;
+}
+
+function rVerlauf() {
+  const mo = S.woche; const v = verantwortlich(mo);
+  let h = `<div class="datumnav"><button data-act="woche" data-d="-7" aria-label="Vorwoche">◀</button>
+    <div class="titel">KW ${kw(mo)} · ${datumKurz(mo)} bis ${datumKurz(plusTage(mo, 6))}</div>
+    <button data-act="woche" data-d="7" aria-label="Folgewoche">▶</button></div>
+    <div class="verantwortlich">Verantwortlich: <b>${v.id ? esc(azubiName(v.id)) : '–'}</b></div>`;
+  for (let i = 0; i < 7; i++) {
+    const tag = plusTage(mo, i); const liste = aufgabenFuer(tag);
+    if (!liste.length) continue;
+    const n = liste.filter(a => erledigt(tag, a.id)).length;
+    const kl = tag > heute() ? 'zukunft' : n === liste.length ? 'voll' : n ? 'teil' : 'null';
+    h += `<button class="tag ${kl}" data-act="zeige-tag" data-tag="${tag}"><span style="flex:1">${datumLang(tag)}</span>
+      <span class="wert">${n} / ${liste.length}</span></button>`;
+  }
+  $('#v-verlauf').innerHTML = h;
+}
+
+function rAufgaben() {
+  const tage = a => a.art === 'einmalig' ? 'einmalig am ' + datumLang(a.datum) : 'täglich ' + (a.tage || [1, 2, 3, 4, 5]).map(t => TAGE[t - 1]).join(', ');
+  const gruppe = (titel, liste) => liste.length ? `<div class="karte"><h2>${titel}</h2><div class="liste">${liste.map(a => `
+    <div class="eintrag ${a.aktiv === false ? 'inaktiv' : ''}"><div class="inhalt"><b>${esc(a.titel)}</b>${a.aktiv === false ? ' (pausiert)' : ''}
+      <div class="hinweis">${tage(a)} · ${a.zustaendig ? esc(azubiName(a.zustaendig)) : 'Wochenverantwortlicher teilt ein'}</div></div>
+      <button data-act="aufgabe" data-id="${a.id}">Bearbeiten</button></div>`).join('')}</div></div>` : '';
+  const auf = S.daten.aufgaben;
+  $('#v-aufgaben').innerHTML = `<button class="haupt" data-act="aufgabe" style="width:100%;margin-bottom:12px">+ Neue Aufgabe</button>
+    ${gruppe('Tägliche Aufgaben', auf.filter(a => a.art !== 'einmalig'))}
+    ${gruppe('Einmalige Aufgaben', auf.filter(a => a.art === 'einmalig').sort((a, b) => b.datum.localeCompare(a.datum)))}
+    ${auf.length ? '' : '<p class="hinweis">Noch keine Aufgaben angelegt.</p>'}`;
+}
+
+function rAzubis() {
+  const az = S.daten.azubis;
+  $('#v-azubis').innerHTML = `<button class="haupt" data-act="azubi" style="width:100%;margin-bottom:12px">+ Azubi hinzufügen</button>
+    <div class="karte"><h2>Azubis</h2><p class="hinweis">Die Reihenfolge bestimmt, wer wann Wochenverantwortlicher ist.</p>
+    <div class="liste">${az.map((a, i) => `<div class="eintrag ${a.aktiv === false ? 'inaktiv' : ''}">
+      <div class="inhalt"><b>${esc(a.name)}</b>${a.aktiv === false ? ' (inaktiv)' : ''}</div>
+      <button data-act="hoch" data-i="${i}" ${i ? '' : 'disabled'} aria-label="nach oben">▲</button>
+      <button data-act="runter" data-i="${i}" ${i < az.length - 1 ? '' : 'disabled'} aria-label="nach unten">▼</button>
+      <button data-act="azubi" data-id="${a.id}">Bearbeiten</button></div>`).join('') || '<p class="hinweis">Noch keine Azubis.</p>'}</div></div>`;
+}
+
+function rPlan() {
+  const start = montag(heute()); let h = `<div class="karte"><h2>Wochenplan</h2>
+    <p class="hinweis">„Automatisch“ geht reihum nach der Reihenfolge unter Azubis. Eine Auswahl gilt nur für diese Woche.</p><div class="liste">`;
+  for (let i = -1; i < 10; i++) {
+    const mo = plusTage(start, i * 7); const v = verantwortlich(mo); const auto = autoVerantwortlich(mo);
+    h += `<div class="eintrag"><div class="inhalt"><b>KW ${kw(mo)}</b>${i === 0 ? ' (aktuell)' : ''}<div class="hinweis">${datumKurz(mo)} bis ${datumKurz(plusTage(mo, 4))}</div></div>
+      <select data-act="woche-wahl" data-mo="${mo}" style="max-width:55%">
+        <option value="">Automatisch (${esc(azubiName(auto))})</option>
+        ${aktiveAzubis().map(a => `<option value="${a.id}" ${v.fest && v.id === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
+      </select></div>`;
+  }
+  $('#v-plan').innerHTML = h + '</div></div>';
+}
+
+function rEinst() {
+  const r = rolle();
+  const rollenName = {admin: 'Ausbilder (Admin)', tablet: 'Werkstatt-Tablet', handy: 'Azubi-Handy'}[r];
+  let h = `<div class="karte"><h2>Dieses Gerät</h2><p>Rolle: <b>${rollenName}</b></p>`;
+  if (r === 'handy') h += `<label class="feld" for="ich">Dieses Handy gehört</label><select id="ich" data-act="ich">
+      <option value="">bitte wählen</option>${aktiveAzubis().map(a => `<option value="${a.id}" ${LS.get('ich') === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>`;
+  h += `<p class="hinweis">Daten-Repo: ${esc(LS.get('gh_repo'))}${LS.get('gh_repo_status') ? '<br>Status-Repo: ' + esc(LS.get('gh_repo_status')) : ''}</p>
+    <div class="dlg-knoepfe"><button data-act="sync">Jetzt abgleichen</button><button class="gefahr" data-act="abmelden">Abmelden</button></div></div>`;
+  if (r === 'admin') h += `<div class="karte"><h2>Sicherung</h2><p class="hinweis">Alle Daten als Textdatei herunterladen oder eine Sicherung zurückspielen.</p>
+    <div class="dlg-knoepfe"><button data-act="export">Sicherung herunterladen</button><button data-act="import">Sicherung einspielen</button></div>
+    <input type="file" id="importdatei" accept=".txt,.json" class="versteckt"></div>`;
+  $('#v-einst').innerHTML = h;
+}
+
+function rSetup() {
+  const r = S.setupRolle || '';
+  $('#v-setup').innerHTML = `<div class="karte"><h2>Einrichten</h2><p>Wer nutzt dieses Gerät?</p>
+    <div class="wahl">
+      <button data-act="setup-rolle" data-r="admin" class="${r === 'admin' ? 'an' : ''}">Ausbilder (Admin)</button>
+      <button data-act="setup-rolle" data-r="tablet" class="${r === 'tablet' ? 'an' : ''}">Werkstatt-Tablet</button>
+      <button data-act="setup-rolle" data-r="handy" class="${r === 'handy' ? 'an' : ''}">Azubi-Handy</button>
+    </div>
+    <label class="feld" for="s-repo">Daten-Repo (Besitzer/Name)</label><input id="s-repo" placeholder="besitzer/fricke-azubi-daten" value="${esc(LS.get('gh_repo') || '')}" autocapitalize="off">
+    <label class="feld" for="s-status">Status-Repo (optional, leer = Daten-Repo)</label><input id="s-status" placeholder="besitzer/fricke-azubi-status" value="${esc(LS.get('gh_repo_status') || '')}" autocapitalize="off">
+    <label class="feld" for="s-token">Zugangsschlüssel (GitHub-Token)</label><input id="s-token" type="password" autocomplete="off">
+    <p class="hinweis">Der Schlüssel bleibt nur auf diesem Gerät gespeichert.</p>
+    <button class="haupt" data-act="setup-ok" style="width:100%;margin-top:12px">Anmelden</button>
+    <p id="setup-fehler" class="hinweis" style="color:var(--rot-dunkel)"></p></div>`;
+}
+
+// ---------- Dialoge ----------
+const dlg = $('#dlg');
+function frage(text, ja = 'Ja', gefahr = false) {
+  return new Promise(res => {
+    dlg.innerHTML = `<p>${esc(text)}</p><div class="dlg-knoepfe"><button data-x="0">Abbrechen</button><button data-x="1" class="${gefahr ? 'gefahr' : 'haupt'}">${esc(ja)}</button></div>`;
+    dlg.onclick = e => { const b = e.target.closest('[data-x]'); if (b) { dlg.close(); res(b.dataset.x === '1'); } };
+    dlg.showModal();
+  });
+}
+
+function dlgAbhaken(tag, id) {
+  const a = S.daten.aufgaben.find(x => x.id === id); if (!a) return;
+  const ein = eintrag(tag, id);
+  if (ein?.e) {
+    dlg.innerHTML = `<h2>${esc(a.titel)}</h2><p>Erledigt von <b>${esc(azubiName(ein.von))}</b> um ${uhrzeit(ein.t)}.</p>
+      <div class="dlg-knoepfe"><button data-x="zu">Schließen</button><button data-x="weg" class="gefahr">Haken entfernen</button></div>`;
+  } else {
+    let gewaehlt = a.zustaendig && azubi(a.zustaendig) ? a.zustaendig : '';
+    dlg.innerHTML = `<h2>${esc(a.titel)}</h2><p>Wer hat die Aufgabe erledigt?</p>
+      <div class="wahl">${aktiveAzubis().map(z => `<button data-z="${z.id}" class="${z.id === gewaehlt ? 'an' : ''}">${esc(z.name)}</button>`).join('')}</div>
+      <p class="hinweis">Uhrzeit wird automatisch gespeichert.</p>
+      <div class="dlg-knoepfe"><button data-x="zu">Abbrechen</button><button data-x="ok" class="haupt" ${gewaehlt ? '' : 'disabled'}>Erledigt</button></div>`;
+    dlg.querySelectorAll('[data-z]').forEach(b => b.onclick = () => {
+      gewaehlt = b.dataset.z; dlg.querySelectorAll('[data-z]').forEach(x => x.classList.toggle('an', x === b));
+      dlg.querySelector('[data-x=ok]').disabled = false;
+    });
+    dlg._von = () => gewaehlt;
+  }
+  dlg.onclick = e => {
+    const b = e.target.closest('[data-x]'); if (!b) return;
+    const x = b.dataset.x; dlg.close();
+    if (x === 'ok') setzeHaken(tag, id, true, dlg._von());
+    if (x === 'weg') setzeHaken(tag, id, false, null);
+  };
+  dlg.showModal();
+}
+function setzeHaken(tag, id, e, von) {
+  const k = tag + '|' + id;
+  const alt = eintrag(tag, id);
+  S.pending[k] = {e, von: e ? von : (alt?.von || null), t: Math.max(Date.now(), (alt?.t || 0) + 1),
+    q: verantwortlich(montag(heute())).id, g: rolle() === 'handy' ? 'handy:' + LS.get('ich') : rolle()};
+  speichern(); render(); setSync('warte', 'Wird hochgeladen …'); Sync.bald(300);
+}
+
+function dlgAufgabe(id) {
+  const a = S.daten.aufgaben.find(x => x.id === id) || {art: 'taeglich', tage: [1, 2, 3, 4, 5], datum: heute(), zustaendig: '', aktiv: true};
+  dlg.innerHTML = `<h2>${id ? 'Aufgabe bearbeiten' : 'Neue Aufgabe'}</h2>
+    <label class="feld" for="a-titel">Titel</label><input id="a-titel" value="${esc(a.titel || '')}" placeholder="z.B. Müll entsorgen">
+    <label class="feld" for="a-beschr">Beschreibung (optional)</label><textarea id="a-beschr">${esc(a.beschreibung || '')}</textarea>
+    <label class="feld">Art</label><div class="chips">
+      <label><input type="radio" name="art" value="taeglich" ${a.art !== 'einmalig' ? 'checked' : ''}>&nbsp;Wiederkehrend&nbsp;</label>
+      <label><input type="radio" name="art" value="einmalig" ${a.art === 'einmalig' ? 'checked' : ''}>&nbsp;Einmalig (Tagesaufgabe)&nbsp;</label></div>
+    <div id="a-tage-box"><label class="feld">An welchen Tagen?</label><div class="chips">${TAGE.map((t, i) =>
+      `<label><input type="checkbox" name="tag" value="${i + 1}" ${(a.tage || []).includes(i + 1) ? 'checked' : ''}>${t}</label>`).join('')}</div></div>
+    <div id="a-datum-box"><label class="feld" for="a-datum">Datum</label><input id="a-datum" type="date" value="${a.datum || heute()}"></div>
+    <label class="feld" for="a-zust">Zuständig</label><select id="a-zust"><option value="">Wochenverantwortlicher teilt ein</option>
+      ${aktiveAzubis().map(z => `<option value="${z.id}" ${a.zustaendig === z.id ? 'selected' : ''}>${esc(z.name)}</option>`).join('')}</select>
+    <label class="feld"><input type="checkbox" id="a-aktiv" style="width:auto;min-height:0" ${a.aktiv !== false ? 'checked' : ''}> Aktiv</label>
+    <p id="a-fehler" style="color:var(--rot-dunkel)"></p>
+    <div class="dlg-knoepfe">${id ? '<button data-x="del" class="gefahr">Löschen</button>' : ''}<button data-x="zu">Abbrechen</button><button data-x="ok" class="haupt">Speichern</button></div>`;
+  const artUmschalten = () => {
+    const ein = dlg.querySelector('input[name=art]:checked').value === 'einmalig';
+    $('#a-tage-box').classList.toggle('versteckt', ein); $('#a-datum-box').classList.toggle('versteckt', !ein);
+  };
+  dlg.querySelectorAll('input[name=art]').forEach(r => r.onchange = artUmschalten); artUmschalten();
+  dlg.onclick = async e => {
+    const b = e.target.closest('[data-x]'); if (!b) return;
+    if (b.dataset.x === 'zu') return dlg.close();
+    if (b.dataset.x === 'del') {
+      dlg.close();
+      if (await frage(`Aufgabe „${a.titel}“ löschen? Sie verschwindet auch aus dem Verlauf. Zum Aussetzen besser „Aktiv“ abwählen.`, 'Löschen', true)) {
+        S.daten.aufgaben = S.daten.aufgaben.filter(x => x.id !== id); markDirty();
+      }
+      return;
+    }
+    const titel = $('#a-titel').value.trim();
+    const art = dlg.querySelector('input[name=art]:checked').value;
+    const tage = [...dlg.querySelectorAll('input[name=tag]:checked')].map(x => +x.value);
+    if (!titel) return $('#a-fehler').textContent = 'Bitte einen Titel eingeben.';
+    if (art === 'taeglich' && !tage.length) return $('#a-fehler').textContent = 'Bitte mindestens einen Tag wählen.';
+    if (art === 'einmalig' && !$('#a-datum').value) return $('#a-fehler').textContent = 'Bitte ein Datum wählen.';
+    const neu = {...a, id: a.id || neueId(), titel, beschreibung: $('#a-beschr').value.trim(), art,
+      tage: art === 'taeglich' ? tage : undefined, datum: art === 'einmalig' ? $('#a-datum').value : undefined,
+      zustaendig: $('#a-zust').value || null, aktiv: $('#a-aktiv').checked, ab: a.ab || heute()};
+    if (id) S.daten.aufgaben = S.daten.aufgaben.map(x => x.id === id ? neu : x); else S.daten.aufgaben.push(neu);
+    dlg.close(); markDirty();
+  };
+  dlg.showModal();
+}
+
+function dlgAzubi(id) {
+  const a = azubi(id) || {name: '', aktiv: true};
+  dlg.innerHTML = `<h2>${id ? 'Azubi bearbeiten' : 'Azubi hinzufügen'}</h2>
+    <label class="feld" for="z-name">Name</label><input id="z-name" value="${esc(a.name)}">
+    <label class="feld"><input type="checkbox" id="z-aktiv" style="width:auto;min-height:0" ${a.aktiv !== false ? 'checked' : ''}> Aktiv (nimmt am Wochenplan teil)</label>
+    <p id="z-fehler" style="color:var(--rot-dunkel)"></p>
+    <div class="dlg-knoepfe">${id ? '<button data-x="del" class="gefahr">Löschen</button>' : ''}<button data-x="zu">Abbrechen</button><button data-x="ok" class="haupt">Speichern</button></div>`;
+  dlg.onclick = async e => {
+    const b = e.target.closest('[data-x]'); if (!b) return;
+    if (b.dataset.x === 'zu') return dlg.close();
+    if (b.dataset.x === 'del') {
+      dlg.close();
+      if (await frage(`${a.name} löschen? Bei Azubis, die gegangen sind, besser „Aktiv“ abwählen, damit der Verlauf die Namen behält.`, 'Löschen', true)) {
+        S.daten.azubis = S.daten.azubis.filter(x => x.id !== id);
+        S.daten.aufgaben.forEach(x => { if (x.zustaendig === id) x.zustaendig = null; });
+        for (const k of Object.keys(S.daten.wochen)) if (S.daten.wochen[k] === id) delete S.daten.wochen[k];
+        markDirty();
+      }
+      return;
+    }
+    const name = $('#z-name').value.trim();
+    if (!name) return $('#z-fehler').textContent = 'Bitte einen Namen eingeben.';
+    if (id) Object.assign(a, {name, aktiv: $('#z-aktiv').checked});
+    else S.daten.azubis.push({id: neueId(), name, aktiv: $('#z-aktiv').checked});
+    if (!S.daten.rotation.start) S.daten.rotation.start = montag(heute());
+    dlg.close(); markDirty();
+  };
+  dlg.showModal();
+}
+
+// ---------- Aktionen ----------
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]'); if (!b || b.tagName === 'SELECT' || dlg.contains(b)) return;
+  const d = b.dataset;
+  switch (d.act) {
+    case 'view': S.view = d.v; render(); scrollTo(0, 0); break;
+    case 'sync': Sync.lauf(); break;
+    case 'tag': S.tag = d.d === '0' ? heute() : plusTage(S.tag, +d.d); render(); Sync.bald(100); break;
+    case 'woche': S.woche = plusTage(S.woche, +d.d); render(); Sync.bald(100); break;
+    case 'zeige-tag': S.tag = d.tag; S.view = 'heute'; render(); break;
+    case 'task': if (darfAbhaken() && d.tag <= heute()) dlgAbhaken(d.tag, d.id); break;
+    case 'aufgabe': dlgAufgabe(d.id); break;
+    case 'azubi': dlgAzubi(d.id); break;
+    case 'hoch': case 'runter': {
+      const i = +d.i, j = d.act === 'hoch' ? i - 1 : i + 1, az = S.daten.azubis;
+      [az[i], az[j]] = [az[j], az[i]]; markDirty(); break;
+    }
+    case 'setup-rolle': S.setupRolle = d.r; rSetup(); break;
+    case 'setup-ok': {
+      const repo = $('#s-repo').value.trim(), token = $('#s-token').value.trim(), st = $('#s-status').value.trim();
+      const f = $('#setup-fehler');
+      if (!S.setupRolle) return f.textContent = 'Bitte auswählen, wer das Gerät nutzt.';
+      if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return f.textContent = 'Repo bitte als besitzer/name angeben.';
+      if (st && !/^[\w.-]+\/[\w.-]+$/.test(st)) return f.textContent = 'Status-Repo bitte als besitzer/name angeben.';
+      if (!token) return f.textContent = 'Bitte den Zugangsschlüssel eingeben.';
+      LS.set('gh_repo', repo); LS.set('gh_token', token); st ? LS.set('gh_repo_status', st) : LS.del('gh_repo_status');
+      f.textContent = 'Verbinde …';
+      try { await GH.head(repo); } catch (err) { LS.del('gh_token'); return f.textContent = 'Verbindung fehlgeschlagen: ' + fehlerText(err); }
+      LS.set('rolle', S.setupRolle); S.view = rolle() === 'handy' ? 'einst' : 'heute'; render(); Sync.lauf(); break;
+    }
+    case 'abmelden':
+      if (S.dirty || Object.keys(S.pending).length) { if (!await frage('Es sind noch nicht alle Änderungen hochgeladen. Trotzdem abmelden?', 'Abmelden', true)) break; }
+      else if (!await frage('Von diesem Gerät abmelden? Der Zugangsschlüssel wird gelöscht.', 'Abmelden', true)) break;
+      ['gh_token', 'rolle', 'ich'].forEach(k => LS.del(k));
+      Object.assign(S, {daten: leer(), datenSha: null, dirty: false, status: {}, pending: {}, konflikt: null});
+      await speichern(); $('#banner').innerHTML = ''; render(); setSync('warte', 'Nicht angemeldet'); break;
+    case 'konflikt-github':
+      S.dirty = false; S.konflikt = null; S.datenSha = null; $('#banner').innerHTML = ''; Sync.lauf(); break;
+    case 'konflikt-geraet':
+      S.datenSha = S.konflikt; S.konflikt = null; $('#banner').innerHTML = ''; Sync.lauf(); break;
+    case 'export': {
+      const inhalt = JSON.stringify({art: 'fricke-azubi-sicherung', erstellt: new Date().toISOString(), daten: S.daten, status: S.status}, null, 1);
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([inhalt], {type: 'text/plain'}));
+      a.download = `azubi-sicherung-${heute()}.txt`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); break;
+    }
+    case 'import': $('#importdatei').click(); break;
+  }
+});
+document.addEventListener('change', async e => {
+  const t = e.target;
+  if (t.dataset.act === 'woche-wahl') { if (t.value) S.daten.wochen[t.dataset.mo] = t.value; else delete S.daten.wochen[t.dataset.mo]; markDirty(); }
+  if (t.dataset.act === 'ich') { t.value ? LS.set('ich', t.value) : LS.del('ich'); render(); }
+  if (t.id === 'importdatei' && t.files[0]) {
+    try {
+      const j = JSON.parse(await t.files[0].text());
+      if (j.art !== 'fricke-azubi-sicherung' || !j.daten) throw new Error();
+      if (await frage(`Sicherung vom ${new Date(j.erstellt).toLocaleString('de-DE')} einspielen? Die aktuellen Stammdaten (Azubis, Aufgaben, Wochenplan) werden ersetzt.`, 'Einspielen', true)) {
+        S.daten = Object.assign(leer(), j.daten); markDirty();
+      }
+    } catch (err) { banner('Die Datei ist keine gültige Sicherung.', true); }
+    t.value = '';
+  }
+});
+
+// ---------- Start ----------
+(async () => {
+  await DB.open(); await laden();
+  if (DB.aus) banner('Speicher im Browser nicht verfügbar. Daten werden nur online abgeglichen, bitte Sicherung nutzen.', true);
+  render();
+  if (!Sync.bereit()) setSync('warte', 'Nicht angemeldet'); else Sync.lauf();
+  addEventListener('online', () => Sync.lauf());
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') Sync.lauf(); });
+  setInterval(() => Sync.lauf(), 3 * 60 * 1000);
+})();
+</script>
+</body>
+</html>
