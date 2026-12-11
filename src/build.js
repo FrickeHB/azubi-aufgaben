@@ -24,7 +24,7 @@ const PWA = `<link rel="manifest" href="manifest.json">
 
 let html = fs.readFileSync(path.join(SRC, 'app.html'), 'utf8')
   .replace('%%VERSION%%', version)
-  .replace('%%API%%', process.env.API_URL || 'https://t740.tail5cd909.ts.net')
+  .replace('%%API%%', process.env.API_URL || 'https://t740.tail5cd909.ts.net:8443')
   .replace('<!--PWA-->', PWA)
   .replace('%%LOGO%%', fs.readFileSync(path.join(SRC, 'assets', 'fricke-logo.svg'), 'utf8').trim()
     .replace('<svg ', '<svg class="logo" role="img" aria-label="Fricke" '));

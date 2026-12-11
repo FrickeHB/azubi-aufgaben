@@ -16,9 +16,10 @@ Web-App mit kleinem eigenen API-Server, abgeleitet aus der Vorlage der Leihwagen
 - **Website** (GitHub Pages, Repo `FrickeHB/azubi-aufgaben`, öffentlich): https://frickehb.github.io/azubi-aufgaben/
   - Eine einzige HTML-Datei `src/app.html` mit eingebettetem CSS und JavaScript (Vanilla JS, ES2020, async/await), kein Framework, kein npm-Build.
 - **API-Server** (`server/server.js`, Node.js ab 22 mit eingebautem `node:sqlite`, ohne npm-Pakete) läuft als Docker-Container auf dem T740 des Nutzers.
-  - Öffentlich erreichbar nur über Tailscale Funnel: `https://t740.tail5cd909.ts.net` (beim Build als `%%API%%` eingesetzt, zum Testen `localStorage.api`).
+  - Öffentlich erreichbar nur über Tailscale Funnel: `https://t740.tail5cd909.ts.net:8443` (Port 8443, damit Traefik auf 443 unberührt bleibt; beim Build als `%%API%%` eingesetzt, zum Testen `localStorage.api`).
   - Container `azubi-server`, nur an `127.0.0.1:8790` gebunden; `server/compose.yml`, Daten in `server/data/` (SQLite, tägliche Sicherung `data/sicherung/`, 30 Stück).
   - CORS nur für die Origins in `ORIGINS` (Standard `https://frickehb.github.io`).
+  - Funnel mit `--bg` eingerichtet: bleibt über Neustarts erhalten, Zertifikat erneuert Tailscale selbst. Container `restart: unless-stopped`. Einziger Ausfallgrund: Ablauf des Tailscale-Geräteschlüssels des T740 (Stand 11.12.2026: 30.05.2027), Nutzer sollte „Disable key expiry“ setzen.
 - Die privaten GitHub-Repos `FrickeHB/fricke-azubi-daten`, `-status`, `-admin` stammen aus der früheren GitHub-Speicherung und werden derzeit nicht benutzt (Nutzer will sie behalten).
 
 ## Server und Konten
