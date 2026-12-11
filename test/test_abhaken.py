@@ -12,7 +12,7 @@ with sync_playwright() as pw:
     t = seite(b, 'tablet', token='azubi')
     warte_sync(t)
     ok('Anna Test' in t.inner_text('.verantwortlich'), 'Tablet zeigt Wochenverantwortliche')
-    ok(t.locator('nav button').count() == 2, 'Tablet ohne Admin-Reiter')
+    ok(t.locator('nav button').count() == 3, 'Tablet ohne Admin-Reiter (Heute, Abwesend, Einstellungen)')
     ok(t.locator('#v-heute .task.ueber').count() == 1 and 'Überfällig' in t.inner_text('#v-heute'), 'überfällige Einmal-Aufgabe von gestern')
     t.click('#v-heute .task:has-text("Müll")')
     ok(t.is_visible('#dlg') and t.locator('#dlg [data-z=a2].an').count() == 1, 'Dialog mit zuständigem Ben vorbelegt')

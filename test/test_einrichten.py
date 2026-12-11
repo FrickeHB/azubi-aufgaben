@@ -38,7 +38,7 @@ with sync_playwright() as pw:
     warte_sync(h)
     h.select_option('#ich', 'a2')
     ok(h.evaluate('localStorage.getItem("ich")') == 'a2', 'Handy merkt sich Besitzer')
-    ok(h.locator('nav button').count() == 2, 'Azubi-Handy hat nur 2 Reiter')
+    ok(h.locator('nav button').count() == 3, 'Azubi-Handy hat nur 3 Reiter')
     ok(not fehler, 'keine JS-Fehler ' + ' | '.join(fehler))
     b.close()
 ende()

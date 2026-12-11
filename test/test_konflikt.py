@@ -34,7 +34,7 @@ with sync_playwright() as pw:
     d = json.loads(zustand()['test/daten']['daten.json'])
     namen = [x['name'] for x in d['azubis']]
     ok('Emil Anders' in namen and 'Dora Neu' in namen, 'Gerätestand hochgeladen: ' + str(namen))
-    ok(not c.is_visible('.banner'), 'Banner weg')
+    ok(not c.is_visible('#banner .banner'), 'Banner weg')
     ok(not a.fehler and not c.fehler, 'keine JS-Fehler ' + ' | '.join(a.fehler + c.fehler))
     b.close()
 ende()

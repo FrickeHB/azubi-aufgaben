@@ -84,7 +84,7 @@ def beispieldaten():
     }
 
 
-def seite(browser, rolle, token='admin', ich=None, status_repo=None, repo='test/daten'):
+def seite(browser, rolle, token='admin', ich=None, status_repo=None, repo='test/daten', admin_repo=None):
     """Neuer Kontext mit fertig eingerichtetem Gerät."""
     ctx = browser.new_context(viewport={'width': 800, 'height': 1100}, service_workers='block', accept_downloads=True)
     werte = {'gh_api': MOCK, 'gh_repo': repo, 'gh_token': token, 'rolle': rolle}
@@ -92,6 +92,8 @@ def seite(browser, rolle, token='admin', ich=None, status_repo=None, repo='test/
         werte['ich'] = ich
     if status_repo:
         werte['gh_repo_status'] = status_repo
+    if admin_repo:
+        werte['gh_repo_admin'] = admin_repo
     ctx.add_init_script('if(!sessionStorage.getItem("init")){sessionStorage.setItem("init","1");'
                         + ''.join(f'localStorage.setItem({json.dumps(k)},{json.dumps(v)});' for k, v in werte.items()) + '}')
     p = ctx.new_page()

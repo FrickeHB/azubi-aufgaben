@@ -36,6 +36,10 @@ Platzhalter in `<spitzen Klammern>` beim Start eines neuen Projekts ersetzen.
 - Daten-Repo: `daten.json` (Azubis, Aufgaben, rotation, wochen) schreibt nur der Admin. `status/YYYY-MM.json` = {e: {"Datum|AufgabeId": {e, von, t, q, g}}} schreiben die Abhak-Geräte; Zusammenführen pro Schlüssel, neueres `t` gewinnt. Monat richtet sich nach dem Aufgabendatum, nicht nach dem Abhak-Tag.
 - Optional getrenntes Status-Repo (`localStorage.gh_repo_status`): Azubi-Token dann nur Lesen auf Daten-Repo, Schreiben auf Status-Repo. Nur so ist der Admin-Bereich wirklich geschützt.
 - Einmalige Aufgaben bleiben bis zum Abhaken als „Überfällig“ sichtbar, tägliche nicht.
+- Abwesenheiten {id, azubi, art, von, bis, tage, notiz, erfasst, genehmigt, t, geloescht}: Berufsschule und Urlaub in `abwesenheiten.json` (Status-Repo, alle Geräte schreiben, Azubis nur Schule und genehmigten Urlaub, nur eigene bzw. nicht vom Admin erfasste ändern). `tage` nur bei Schule: leer = Blockunterricht.
+- Krankmeldungen nur in `krank.json` im Admin-Repo (`localStorage.gh_repo_admin`, Standard = Daten-Repo, dann Datenschutz-Warnung). Azubi-Geräte laden und speichern sie nie (`krankListe()` ist dort leer, `abwSetzen` verwirft `krank`). Azubi-Tokens dürfen auf das Admin-Repo keinen Zugriff haben.
+- Löschen von Abwesenheiten als Grabstein (`geloescht: true`), damit das Zusammenführen nach `t` funktioniert. Wechsel krank ↔ Schule/Urlaub = Grabstein in alter Datei plus neuer Eintrag.
+- Auswertung Krankheitstage: Arbeitstage Mo bis Fr je Kalenderjahr, Feiertage nicht abgezogen.
 - Kleines `DB`-Objekt als Hülle (get, all, put, del, tx). Keine Bibliothek.
 - Schemaänderungen nur mit Migration in `onupgradeneeded` und erhöhter Versionsnummer.
 - `onblocked` und `onversionchange` behandeln: zweiter offener Tab darf das Upgrade nicht hängen lassen.
@@ -85,7 +89,7 @@ Platzhalter in `<spitzen Klammern>` beim Start eines neuen Projekts ersetzen.
 - Vor jedem Commit testen, nicht erst vor dem Push.
 - Playwright gegen `python3 -m http.server 8765 -d <testordner>` mit der gebauten `_site`.
 - Alles auf einmal: `python test/alle.py` (baut nach `test/out/site`, startet Mock und Webserver, Screenshots in `test/out/`). Unter Windows heißt der Befehl `python`, nicht `python3`.
-- Mock-Repos `test/daten` und `test/status`, Token `falsch` = 401, Rechte per POST `/_perm`, 422 erzwingen per POST `/_next422`.
+- Mock-Repos `test/daten`, `test/status` und `test/admin`, Token `falsch` = 401, Rechte per POST `/_perm`, 422 erzwingen per POST `/_next422`.
 - GitHub-Mock (`ghmock.js`, Port 9099) bildet die benötigte Git-Data-API nach, mit `/_state` zum Prüfen. Mock vor jedem Testlauf frisch starten.
 - Ein Testskript pro Funktion, Ausgabe `ok …` / `FEHLER …`, am Ende `ALLES OK`.
 - Immer auf JS-Fehler achten (`pageerror`).

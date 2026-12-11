@@ -7,7 +7,7 @@ const crypto = require('crypto');
 let repos, perm, next422;
 function reset() {
   repos = {}; perm = {}; next422 = 0;
-  for (const name of ['test/daten', 'test/status']) {
+  for (const name of ['test/daten', 'test/status', 'test/admin']) {
     const r = {objects: {}, ref: null};
     const blob = put(r, {type: 'blob', content: '# Testdaten'});
     const tree = put(r, {type: 'tree', tree: [{path: 'README.md', mode: '100644', type: 'blob', sha: blob}]});
