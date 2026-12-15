@@ -29,6 +29,7 @@ main{max-width:820px;margin:0 auto;padding:12px 12px 100px}
 .banner{background:#fff3cd;border:1px solid #e0c36a;border-radius:10px;padding:12px;margin:0 0 12px}
 .banner.rot{background:var(--rot-hell);border-color:var(--rot-dunkel)}
 .banner .knoepfe{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.vertretung{margin-top:6px;color:var(--orange)}
 .karte{background:var(--weiss);border-radius:10px;padding:16px;margin-bottom:12px;box-shadow:0 2px 12px rgba(0,0,0,.07)}
 .push-karte{border-left:6px solid var(--haus);background:var(--haus-hell)}.push-karte h2{margin-top:0}
 h2{font-size:19px;margin:4px 0 10px}
@@ -106,6 +107,7 @@ body.admin .no-admin{display:none!important}
   <button id="sync" data-act="sync" title="Jetzt abgleichen"><i></i><span>…</span></button>
 </header>
 <main>
+  <div id="neu-version"></div>
   <div id="banner"></div>
   <section id="v-login" class="versteckt"></section>
   <section id="v-heute" class="versteckt"></section>
@@ -140,6 +142,24 @@ const datumLang = s => ausIso(s).toLocaleDateString('de-DE', {weekday: 'short', 
 const datum = s => ausIso(s).toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit', year: 'numeric'});
 const datumKurz = s => ausIso(s).toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit'});
 const uhrzeit = t => new Date(t).toLocaleTimeString('de-DE', {hour: '2-digit', minute: '2-digit'});
+// Ostersonntag (Gauß, gregorianisch) und gesetzliche Feiertage in Bremen. Gleiche Regel wie in server.js
+function ostern(j) {
+  const a = j % 19, b = Math.floor(j / 100), c = j % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), x = h + l - 7 * m + 114;
+  return `${j}-${pad(Math.floor(x / 31))}-${pad(x % 31 + 1)}`;
+}
+const FEIERTAGE = {};
+function feiertag(tag) {
+  const j = +tag.slice(0, 4);
+  if (!FEIERTAGE[j]) {
+    const o = ostern(j);
+    FEIERTAGE[j] = {[`${j}-01-01`]: 'Neujahr', [plusTage(o, -2)]: 'Karfreitag', [plusTage(o, 1)]: 'Ostermontag', [`${j}-05-01`]: 'Tag der Arbeit',
+      [plusTage(o, 39)]: 'Christi Himmelfahrt', [plusTage(o, 50)]: 'Pfingstmontag', [`${j}-10-03`]: 'Tag der Deutschen Einheit',
+      [`${j}-10-31`]: 'Reformationstag', [`${j}-12-25`]: '1. Weihnachtstag', [`${j}-12-26`]: '2. Weihnachtstag'};
+  }
+  return FEIERTAGE[j][tag] || null;
+}
 function kw(s) { // ISO-Kalenderwoche
   const d = ausIso(s); d.setDate(d.getDate() + 4 - (d.getDay() || 7));
   const j = new Date(d.getFullYear(), 0, 1, 12);
@@ -199,6 +219,7 @@ const leererZustand = () => ({
   abw: {}, pendingAbw: {},          // Berufsschule und Urlaub
   krank: {}, pendingKrank: {},      // Krankmeldungen, liefert der Server nur an den Ausbilder
   konten: [],                       // nur Ausbilder
+  abhaker: null, abhakerTag: null,  // wer heute abhaken darf (vom Server, mit Vertretung)
   konflikt: null,
 });
 const S = Object.assign(leererZustand(), {aenderung: 0, jahr: new Date().getFullYear(), abwAlle: false, tag: heute(), woche: montag(heute()), view: 'heute'});
@@ -221,7 +242,7 @@ function aufgabenFuer(tag) {
   const wt = wochentag(tag);
   return S.daten.aufgaben.filter(a => a.aktiv !== false && (a.art === 'einmalig'
     ? a.datum === tag
-    : (a.tage || [1, 2, 3, 4, 5]).includes(wt) && (!a.ab || a.ab <= tag)));
+    : (a.tage || [1, 2, 3, 4, 5]).includes(wt) && (!a.ab || a.ab <= tag) && !feiertag(tag))); // wiederkehrende nicht an Feiertagen
 }
 function eintrag(tag, id) {
   const k = tag + '|' + id;
@@ -239,10 +260,10 @@ const krankListe = () => rolle() === 'admin' ? Object.values({...S.krank, ...S.p
 const alleAbw = () => [...abwListe(), ...krankListe()];
 const trifft = (x, tag) => tag >= x.von && tag <= x.bis && (!x.tage?.length || x.tage.includes(wochentag(tag)));
 const abwesendAm = (id, tag) => alleAbw().find(x => x.azubi === id && trifft(x, tag)) || null;
-function arbeitstage(x, von = x.von, bis = x.bis) { // Mo bis Fr, Feiertage nicht abgezogen
+function arbeitstage(x, von = x.von, bis = x.bis) { // Mo bis Fr ohne Feiertage in Bremen
   let n = 0;
   for (let d = von > x.von ? von : x.von, ende = bis < x.bis ? bis : x.bis; d <= ende; d = plusTage(d, 1))
-    if (wochentag(d) <= 5 && (!x.tage?.length || x.tage.includes(wochentag(d)))) n++;
+    if (wochentag(d) <= 5 && !feiertag(d) && (!x.tage?.length || x.tage.includes(wochentag(d)))) n++;
   return n;
 }
 // Azubis bearbeiten nur eigene Schule/Urlaub-Einträge, die nicht vom Ausbilder stammen (Server prüft das ebenfalls)
@@ -252,7 +273,21 @@ function abwSetzen(x) {
   speichern(); render(); setSync('warte', 'Wird hochgeladen …'); Sync.bald(300);
 }
 const offeneZahl = () => Object.keys(S.pending).length + Object.keys(S.pendingAbw).length + Object.keys(S.pendingKrank).length;
-const darfAbhaken = () => rolle() === 'azubi' && !!ich() && ich() === verantwortlich(montag(heute())).id;
+// Vertretung: fehlt der Wochenverantwortliche (Schule, Urlaub, krank), darf zusätzlich der nächste anwesende Azubi
+// der Reihenfolge abhaken. Gleiche Regel wie abhaker() in server.js
+function vertretung(tag) {
+  const v = verantwortlich(montag(tag)).id;
+  if (!v || !abwesendAm(v, tag)) return null;
+  const liste = aktiveAzubis(), i = liste.findIndex(a => a.id === v);
+  for (let n = 1; n <= liste.length; n++) { const a = liste[((i < 0 ? -1 : i) + n) % liste.length]; if (!abwesendAm(a.id, tag)) return a.id; }
+  return null;
+}
+// Azubis kennen keine Krankmeldungen, deshalb gilt für heute die Antwort des Servers
+function abhakerHeute() {
+  if (S.abhaker && S.abhakerTag === heute()) return S.abhaker;
+  return [verantwortlich(montag(heute())).id, vertretung(heute())].filter(Boolean);
+}
+const darfAbhaken = () => rolle() === 'azubi' && !!ich() && abhakerHeute().includes(ich());
 
 // ---------- Server ----------
 const API = {
@@ -308,6 +343,8 @@ const Sync = {
       else { S.datenVersion = s.version; } // erstes Laden mit ungespeicherten Änderungen: Server-Version übernehmen
     }
     S.status = s.status || {}; S.abw = s.abw || {};
+    if (s.abhaker) { S.abhaker = s.abhaker; S.abhakerTag = s.heute; }
+    versionPruefen();
     if (rolle() === 'admin') { S.krank = s.krank || {}; S.konten = s.konten || []; }
     await speichern(); render();
   },
@@ -404,12 +441,17 @@ function rHeute() {
     <button data-act="tag" data-d="1" aria-label="Folgetag">▶</button></div>
     ${tag !== heute() ? '<button data-act="tag" data-d="0" style="width:100%;margin-bottom:12px">Zu heute springen</button>' : ''}`;
   else h += `<h2>${datumLang(tag)}</h2>`;
+  const vert = tag === heute() ? abhakerHeute()[1] : vertretung(tag);
   h += `<div class="verantwortlich"><span class="kw">KW ${kw(tag)}</span> Verantwortlich:<br><b>${v.id ? esc(azubiName(v.id)) : 'noch niemand eingetragen'}</b>
+    ${vert ? `<div class="vertretung">${tag === heute() ? 'Heute' : 'An diesem Tag'} nicht da. Vertretung: <b>${esc(azubiName(vert))}</b></div>` : ''}
     <div class="hinweis">${liste.length ? `${fertig} von ${liste.length} Aufgaben erledigt` : 'Keine Aufgaben an diesem Tag'}</div>
     ${liste.length ? `<div class="fortschritt"><span style="width:${Math.round(fertig / liste.length * 100)}%"></span></div>` : ''}</div>`;
   const weg = aktiveAzubis().map(a => [a, abwesendAm(a.id, tag)]).filter(x => x[1]);
+  const ft = feiertag(tag);
+  if (ft) h += `<div class="weg"><b>Feiertag:</b> ${esc(ft)}</div>`;
   if (weg.length) h += `<div class="weg"><b>Nicht da:</b> ${weg.map(([a, x]) => `${esc(a.name)} (${ARTEN[x.art]})`).join(', ')}</div>`;
-  if (!admin && !darfAbhaken()) h += `<div class="banner">Abhaken kann nur der Wochenverantwortliche (${esc(azubiName(v.id))}).</div>`;
+  if (!admin && !darfAbhaken()) { const ab = abhakerHeute();
+    h += `<div class="banner">Abhaken kann heute nur ${ab.length > 1 ? 'die Vertretung' : 'der Wochenverantwortliche'} (${esc(azubiName(ab[ab.length - 1]))}).</div>`; }
   if (ueber.length) h += `<h2>Überfällig</h2>` + ueber.map(a => taskHtml(a, a.datum, ' · fällig am ' + datumKurz(a.datum))).join('');
   if (liste.length) h += `<h2>Aufgaben</h2>` + liste.map(a => taskHtml(a, tag)).join('');
   $('#v-heute').innerHTML = h;
@@ -489,7 +531,7 @@ function krankAuswertung() {
     <table class="auswertung"><tr><th>Azubi</th><th class="z">Krankmeldungen</th><th class="z">Tage</th></tr>
     ${zeilen.map(z => `<tr><td>${esc(z.a.name)}</td><td class="z">${z.faelle}</td><td class="z">${z.tage}</td></tr>`).join('')}
     <tr class="summe"><td>Gesamt</td><td class="z">${sum('faelle')}</td><td class="z">${sum('tage')}</td></tr></table>
-    <p class="hinweis">Gezählt werden Arbeitstage Mo bis Fr. Feiertage sind nicht abgezogen. Nur für das Ausbilder-Konto sichtbar.</p></div>`;
+    <p class="hinweis">Gezählt werden Arbeitstage Mo bis Fr. Feiertage in Bremen sind abgezogen. Nur für das Ausbilder-Konto sichtbar.</p></div>`;
 }
 function rAbw() {
   $('#v-abw').innerHTML = abwKarte(abwListe().filter(x => x.azubi === ich()), 'Schultag oder Urlaub eintragen')
@@ -532,6 +574,19 @@ function rEinst() {
   if (r === 'azubi') h += `<div class="karte"><h2>Push-Nachrichten</h2><div id="push-box"></div><p class="hinweis push-meldung"></p></div>`;
   $('#v-einst').innerHTML = h;
   if (r === 'azubi') pushBox();
+}
+
+// ---------- Neue Version ----------
+// Bleibt die App im Hintergrund offen (vor allem iPhone), läuft noch die alte Version: dann Hinweis mit Neu-laden-Knopf
+const VERSION = '%%VERSION%%';
+async function versionPruefen() {
+  try {
+    const r = await fetch('version.txt?' + Date.now(), {cache: 'no-store'});
+    if (!r.ok) return;
+    const neu = (await r.text()).trim();
+    if (neu && neu !== VERSION && !$('#neu-version').innerHTML) $('#neu-version').innerHTML = `<div class="banner">Es gibt eine neue Version der App.
+      <div class="knoepfe"><button class="haupt" data-act="neu-laden">Jetzt neu laden</button></div></div>`;
+  } catch (e) { /* offline */ }
 }
 
 // ---------- Push-Nachrichten (nur Azubis) ----------
@@ -876,6 +931,7 @@ document.addEventListener('click', async e => {
         if (m) m.textContent = err.offline ? 'Keine Verbindung zum Server, bitte später noch einmal.' : err.message;
       }
       break;
+    case 'neu-laden': location.reload(); break;
     case 'push-spaeter': LS.set('push_spaeter', String(Date.now() + 2 * 864e5)); render(); break;
     case 'push-test': {
       const m = $('#push-test-meldung'); m.textContent = 'Wird gesendet …';

@@ -42,6 +42,24 @@ const plusTage = (s, n) => { const d = ausIso(s); d.setDate(d.getDate() + n); re
 const wochentag = s => { const w = ausIso(s).getDay(); return w === 0 ? 7 : w; };
 const montag = s => plusTage(s, 1 - wochentag(s));
 const heute = () => iso(new Date());
+// Ostersonntag (Gauß) und gesetzliche Feiertage in Bremen: gleiche Regel wie in der App
+function ostern(j) {
+  const a = j % 19, b = Math.floor(j / 100), c = j % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), x = h + l - 7 * m + 114;
+  return `${j}-${pad(Math.floor(x / 31))}-${pad(x % 31 + 1)}`;
+}
+const FEIERTAGE = {};
+function feiertag(tag) {
+  const j = +tag.slice(0, 4);
+  if (!FEIERTAGE[j]) {
+    const o = ostern(j);
+    FEIERTAGE[j] = {[`${j}-01-01`]: 'Neujahr', [plusTage(o, -2)]: 'Karfreitag', [plusTage(o, 1)]: 'Ostermontag', [`${j}-05-01`]: 'Tag der Arbeit',
+      [plusTage(o, 39)]: 'Christi Himmelfahrt', [plusTage(o, 50)]: 'Pfingstmontag', [`${j}-10-03`]: 'Tag der Deutschen Einheit',
+      [`${j}-10-31`]: 'Reformationstag', [`${j}-12-25`]: '1. Weihnachtstag', [`${j}-12-26`]: '2. Weihnachtstag'};
+  }
+  return FEIERTAGE[j][tag] || null;
+}
 const istDatum = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const neueId = () => crypto.randomUUID();
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
@@ -77,7 +95,8 @@ function vapid() { let v = kvGet('vapid'); if (!v) { v = push.vapidErzeugen(); k
 // Fällige Aufgaben eines Tages: gleiche Regel wie aufgabenFuer() in der App
 function faelligAm(d, tag) {
   const wt = wochentag(tag);
-  return d.aufgaben.filter(a => a.aktiv !== false && (a.art === 'einmalig' ? a.datum === tag : (a.tage || [1, 2, 3, 4, 5]).includes(wt) && (!a.ab || a.ab <= tag)));
+  return d.aufgaben.filter(a => a.aktiv !== false && (a.art === 'einmalig' ? a.datum === tag
+    : (a.tage || [1, 2, 3, 4, 5]).includes(wt) && (!a.ab || a.ab <= tag) && !feiertag(tag)));
 }
 const erledigtAm = (tag, id) => { const r = db.prepare('SELECT v FROM status WHERE k = ?').get(tag + '|' + id); return !!(r && JSON.parse(r.v).e); };
 // Überfällige einmalige Aufgaben zuerst, dann die des Tages
@@ -85,13 +104,13 @@ function anstehend(d, tag, nurOffene) {
   const ueber = d.aufgaben.filter(a => a.aktiv !== false && a.art === 'einmalig' && a.datum < tag && !erledigtAm(a.datum, a.id));
   return [...ueber, ...faelligAm(d, tag).filter(a => !nurOffene || !erledigtAm(tag, a.id))];
 }
-// Aktive Azubis ohne Berufsschule, Urlaub oder Krankmeldung an diesem Tag
-function anwesend(d, tag) {
-  const weg = [...db.prepare('SELECT v FROM abw').all(), ...db.prepare('SELECT v FROM krank').all()].map(r => JSON.parse(r.v))
-    .filter(x => !x.geloescht && tag >= x.von && tag <= x.bis && (!x.tage?.length || x.tage.includes(wochentag(tag))));
-  return d.azubis.filter(a => a.aktiv !== false && !weg.some(x => x.azubi === a.id)).map(a => a.id);
+// Azubis mit Berufsschule, Urlaub oder Krankmeldung an diesem Tag
+function abwesendAm(tag) {
+  return new Set([...db.prepare('SELECT v FROM abw').all(), ...db.prepare('SELECT v FROM krank').all()].map(r => JSON.parse(r.v))
+    .filter(x => !x.geloescht && tag >= x.von && tag <= x.bis && (!x.tage?.length || x.tage.includes(wochentag(tag)))).map(x => x.azubi));
 }
-const arbeitstag = tag => PUSH_ALLE_TAGE || wochentag(tag) <= 5;
+const anwesend = (d, tag) => { const weg = abwesendAm(tag); return d.azubis.filter(a => a.aktiv !== false && !weg.has(a.id)).map(a => a.id); };
+const arbeitstag = tag => PUSH_ALLE_TAGE || (wochentag(tag) <= 5 && !feiertag(tag));
 const titelListe = l => { const t = l.map(a => a.titel).join(', '); return t.length > 300 ? t.slice(0, 297) + '…' : t; };
 const anzahl = n => n === 1 ? '1 Aufgabe' : n + ' Aufgaben';
 
@@ -140,9 +159,25 @@ function erinnern() {
     if (!arbeitstag(tag)) continue;
     const l = anstehend(d, tag, art === 'nachmittag');
     if (!l.length) continue;
-    const titel = art === 'morgen' ? 'Heute steht an' : 'Noch offen heute';
-    pushAn(anwesend(d, tag), {titel, text: `${anzahl(l.length)}: ${titelListe(l)}`, tag: art}).catch(e => console.error(e));
+    const da = anwesend(d, tag), text = `${anzahl(l.length)}: ${titelListe(l)}`;
+    // Nachmittags bekommt der, der heute abhakt (Verantwortlicher oder Vertretung), eine eigene Aufforderung
+    const ab = art === 'nachmittag' ? abhaker(tag, d).find(id => da.includes(id)) : null;
+    const rest = da.filter(id => id !== ab);
+    pushAn(rest, {titel: art === 'morgen' ? 'Heute steht an' : 'Noch offen heute', text, tag: art}).catch(e => console.error(e));
+    if (ab) pushAn([ab], {titel: 'Bitte abhaken', text: `Du hakst heute ab. Noch offen: ${text}`, tag: art}).catch(e => console.error(e));
   }
+}
+
+// Wer an einem Tag abhaken darf: der Wochenverantwortliche, und wenn er fehlt, zusätzlich der nächste anwesende
+// Azubi der Reihenfolge (Vertretung). Gleiche Regel wie vertretung() in der App
+function abhaker(tag, d = daten()) {
+  const v = verantwortlich(montag(tag), d);
+  if (!v) return [];
+  const weg = abwesendAm(tag);
+  if (!weg.has(v)) return [v];
+  const liste = d.azubis.filter(a => a.aktiv !== false), i = liste.findIndex(a => a.id === v);
+  for (let n = 1; n <= liste.length; n++) { const a = liste[((i < 0 ? -1 : i) + n) % liste.length]; if (!weg.has(a.id)) return [v, a.id]; }
+  return [v];
 }
 
 // Einrichtungscode: solange es kein Admin-Konto gibt, liegt ein Einmal-Code in einer Datei auf dem Server
@@ -202,7 +237,8 @@ const mapAus = (tabelle, where = '', ...p) => Object.fromEntries(db.prepare(`SEL
 
 function stand(k) {
   const ab = plusTage(heute(), -400);
-  const out = {daten: daten(), version: datenVersion(), status: mapAus('status', 'WHERE datum >= ?', ab), abw: mapAus('abw'), jetzt: Date.now()};
+  const out = {daten: daten(), version: datenVersion(), status: mapAus('status', 'WHERE datum >= ?', ab), abw: mapAus('abw'), jetzt: Date.now(),
+    heute: heute(), abhaker: abhaker(heute())};
   if (k.rolle === 'admin') {
     out.krank = mapAus('krank');
     out.konten = db.prepare('SELECT * FROM konten ORDER BY benutzer').all().map(kontoAusgabe);
@@ -269,7 +305,7 @@ const ROUTEN = {
       const t = Math.min(+e.t || jetzt, jetzt);
       const tagDerAktion = iso(new Date(t));
       const ok = istDatum(datum) && datum <= tagDerAktion && d.aufgaben.some(a => a.id === aufgabe)
-        && verantwortlich(montag(tagDerAktion), d) === k.azubi_id
+        && abhaker(tagDerAktion, d).includes(k.azubi_id)
         && (!e.e || d.azubis.some(a => a.id === e.von));
       if (!ok) { ergebnis.abgelehnt.push(key); continue; }
       merge('status', key, {e: !!e.e, von: e.e ? e.von : (e.von || null), t, q: k.azubi_id, g: 'konto:' + k.benutzer}, {datum});

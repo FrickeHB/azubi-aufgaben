@@ -61,7 +61,10 @@ try:
     ok(an(morgen) == ['/a1', '/a2'], 'Morgen-Nachricht an Anwesende')
     ok(morgen and morgen[0]['titel'] == 'Heute steht an' and morgen[0]['text'].startswith('5 Aufgaben: Reifenlager sortieren'), 'Morgen: alles, Überfälliges zuerst ' + (morgen[0]['text'] if morgen else ''))
     nach = [x for x in n if x['tag'] == 'nachmittag']
-    ok(an(nach) == ['/a1', '/a2'] and nach[0]['titel'] == 'Noch offen heute', 'Nachmittag-Nachricht an Anwesende')
+    ok(an(nach) == ['/a1', '/a2'], 'Nachmittag-Nachricht an Anwesende')
+    titel = {x['pfad']: x['titel'] for x in nach}
+    ok(titel.get('/a1') == 'Bitte abhaken' and titel.get('/a2') == 'Noch offen heute', 'Nachmittag: Verantwortliche Anna bekommt „Bitte abhaken“ ' + str(titel))
+    ok([x['text'] for x in nach if x['pfad'] == '/a1'][0].startswith('Du hakst heute ab. Noch offen: '), 'Text für den Verantwortlichen')
 
     # abgelaufenes Abo (410) wurde entfernt
     open(LOG, 'w').close()

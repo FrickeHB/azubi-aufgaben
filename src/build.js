@@ -23,12 +23,13 @@ const PWA = `<link rel="manifest" href="manifest.json">
 <script>if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js'));</script>`;
 
 let html = fs.readFileSync(path.join(SRC, 'app.html'), 'utf8')
-  .replace('%%VERSION%%', version)
+  .replaceAll('%%VERSION%%', version)
   .replace('%%API%%', process.env.API_URL || 'https://t740.tail5cd909.ts.net:8443')
   .replace('<!--PWA-->', PWA)
   .replace('%%LOGO%%', fs.readFileSync(path.join(SRC, 'assets', 'fricke-logo.svg'), 'utf8').trim()
     .replace('<svg ', '<svg class="logo" role="img" aria-label="Fricke" '));
 fs.writeFileSync(path.join(OUT, 'index.html'), html);
+fs.writeFileSync(path.join(OUT, 'version.txt'), version + String.fromCharCode(10)); // App vergleicht damit (Hinweis „neue Version“)
 
 for (const f of ['icon-192.png', 'icon-512.png']) fs.copyFileSync(path.join(SRC, 'assets', f), path.join(OUT, f));
 

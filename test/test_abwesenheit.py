@@ -10,7 +10,7 @@ Y = datetime.date.today().year
 def arbeitstage(von, bis, jahr=None):
     d, e, n = datetime.date.fromisoformat(von), datetime.date.fromisoformat(bis), 0
     while d <= e:
-        if d.weekday() < 5 and (jahr is None or d.year == jahr):
+        if d.weekday() < 5 and d not in feiertage(d.year) and (jahr is None or d.year == jahr):
             n += 1
         d += datetime.timedelta(days=1)
     return n

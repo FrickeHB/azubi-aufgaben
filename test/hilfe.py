@@ -52,6 +52,26 @@ def montag():
     return (d - datetime.timedelta(days=d.weekday())).isoformat()
 
 
+def ostern(j):
+    """Ostersonntag nach Meeus/Jones/Butcher (unabhängig vom Code der App)."""
+    a, b, c = j % 19, j // 100, j % 100
+    d, e = divmod(b, 4)
+    f = (b + 8) // 25; g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    mon, tg = divmod(h + l - 7 * m + 114, 31)
+    return datetime.date(j, mon, tg + 1)
+
+
+def feiertage(j):
+    """Gesetzliche Feiertage in Bremen."""
+    o = ostern(j); t = lambda n: o + datetime.timedelta(days=n)
+    return {datetime.date(j, 1, 1), t(-2), t(1), datetime.date(j, 5, 1), t(39), t(50),
+            datetime.date(j, 10, 3), datetime.date(j, 10, 31), datetime.date(j, 12, 25), datetime.date(j, 12, 26)}
+
+
 ALLE_TAGE = [1, 2, 3, 4, 5, 6, 7]
 ADMIN = ('ausbilder', 'ausbilder-passwort')
 PW = {'a1': 'anna-passwort', 'a2': 'ben-passwort', 'a3': 'cem-passwort'}
