@@ -32,7 +32,7 @@ try:
     ok(api('POST', '/api/push-abo', {'abo': {**abo('x'), 'endpoint': 'https://evil.example.com/x'}}, tok['a1'])[0] == 400, 'fremde Push-Adresse abgelehnt')
     ok(api('POST', '/api/push-abo', {'abo': {**abo('x'), 'endpoint': 'https://fcm.googleapis.com:8443/x'}}, tok['a1'])[0] == 400, 'fremder Port abgelehnt')
     ok(api('POST', '/api/push-abo', {'abo': {'endpoint': abo('x')['endpoint'], 'keys': {'p256dh': 'abc', 'auth': 'abc'}}}, tok['a1'])[0] == 400, 'ungültige Schlüssel abgelehnt')
-    ok(api('POST', '/api/push-abo', {'abo': abo('admin')}, t_admin)[0] == 403, 'Ausbilder kann kein Handy anmelden')
+    ok(api('POST', '/api/push-abo', {'abo': abo('admin')}, t_admin)[0] == 200, 'Ausbilder kann sein Handy anmelden')
     ok(api('POST', '/api/push-abo', {'abo': abo('x')})[0] == 401, 'ohne Anmeldung abgelehnt')
 
     # Cem heute in der Berufsschule

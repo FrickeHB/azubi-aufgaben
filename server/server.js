@@ -114,13 +114,16 @@ const arbeitstag = tag => PUSH_ALLE_TAGE || (wochentag(tag) <= 5 && !feiertag(ta
 const titelListe = l => { const t = l.map(a => a.titel).join(', '); return t.length > 300 ? t.slice(0, 297) + '…' : t; };
 const anzahl = n => n === 1 ? '1 Aufgabe' : n + ' Aufgaben';
 
-// Gibt zurück, wie viele Handys angeschrieben wurden und wie viele der Push-Dienst angenommen hat
-async function pushAn(azubiIds, nachricht) {
-  const ergebnis = {geraete: 0, angenommen: 0};
-  if (!azubiIds.length) return ergebnis;
-  const abos = db.prepare(`SELECT p.* FROM push_abos p JOIN konten k ON k.id = p.konto_id
-    WHERE k.aktiv = 1 AND k.rolle = 'azubi' AND k.azubi_id IN (${azubiIds.map(() => '?').join(',')})`).all(...azubiIds);
-  ergebnis.geraete = abos.length;
+// Push an Azubis (nach Azubi-Id). Gibt zurück, wie viele Handys angeschrieben wurden und wie viele der Push-Dienst angenommen hat
+function pushAn(azubiIds, nachricht) {
+  if (!azubiIds.length) return Promise.resolve({geraete: 0, angenommen: 0});
+  return pushAbos(db.prepare(`SELECT p.* FROM push_abos p JOIN konten k ON k.id = p.konto_id
+    WHERE k.aktiv = 1 AND k.rolle = 'azubi' AND k.azubi_id IN (${azubiIds.map(() => '?').join(',')})`).all(...azubiIds), nachricht);
+}
+const pushAnAusbilder = nachricht => pushAbos(db.prepare(`SELECT p.* FROM push_abos p JOIN konten k ON k.id = p.konto_id
+  WHERE k.aktiv = 1 AND k.rolle = 'admin'`).all(), nachricht);
+async function pushAbos(abos, nachricht) {
+  const ergebnis = {geraete: abos.length, angenommen: 0};
   await Promise.all(abos.map(async a => {
     try {
       const s = await push.senden(a, nachricht, vapid(), PUSH_SUB);
@@ -145,6 +148,18 @@ function pushNeueAufgaben(alt, neu) {
     pushAn([id], {titel: l.length === 1 ? 'Neue Aufgabe für heute' : `${l.length} neue Aufgaben für heute`, text: titelListe(l), tag: 'neu'})
       .catch(e => console.error(e));
   }
+}
+
+// Ausbilder: einmal am Tag, sobald alle Aufgaben des Tages abgehakt sind (unabhängig vom Schalter für die Azubis)
+function pushAllesErledigt() {
+  const tag = heute(), d = daten(), l = faelligAm(d, tag);
+  if (!l.length || kvGet('pushFertig') === tag || !l.every(a => erledigtAm(tag, a.id))) return;
+  kvSet('pushFertig', tag);
+  const ab = abhaker(tag, d), name = d.azubis.find(a => a.id === ab[ab.length - 1])?.name;
+  const jetzt = new Date();
+  pushAnAusbilder({titel: 'Alle Aufgaben erledigt', tag: 'fertig',
+    text: `${anzahl(l.length)} um ${pad(jetzt.getHours())}:${pad(jetzt.getMinutes())} erledigt.${name ? ' Verantwortlich: ' + name + (ab.length > 1 ? ' (Vertretung)' : '') : ''}`})
+    .catch(e => console.error(e));
 }
 
 // Morgens und nachmittags je einmal am Tag (bis 3 Stunden nach der Uhrzeit, falls der Server kurz aus war)
@@ -311,6 +326,7 @@ const ROUTEN = {
       merge('status', key, {e: !!e.e, von: e.e ? e.von : (e.von || null), t, q: k.azubi_id, g: 'konto:' + k.benutzer}, {datum});
       ergebnis.ok.push(key);
     }
+    if (ergebnis.ok.length) pushAllesErledigt();
     return ergebnis;
   },
   'POST /api/abw': (req, b) => {
@@ -378,7 +394,7 @@ const ROUTEN = {
   'GET /api/push-schluessel': () => ({schluessel: vapid().oeffentlich}),
   'POST /api/push-abo': (req, b) => { // Azubi meldet ein Handy für Push-Nachrichten an
     const k = konto(req);
-    pruefe(k.rolle === 'azubi' && k.azubi_id, 403, 'Nur für Azubi-Konten');
+    pruefe(k.rolle === 'admin' || (k.rolle === 'azubi' && k.azubi_id), 403, 'Konto ohne Azubi');
     const a = b.abo || {}, ep = String(a.endpoint || ''), p = String(a.keys?.p256dh || ''), au = String(a.keys?.auth || '');
     pruefe(ep.length < 1000 && push.zielErlaubt(ep, PUSH_TEST_ZIEL), 400, 'Push-Adresse nicht erlaubt');
     pruefe(Buffer.from(p, 'base64url').length === 65 && Buffer.from(au, 'base64url').length === 16, 400, 'Push-Schlüssel ungültig');
@@ -391,9 +407,11 @@ const ROUTEN = {
   },
   'POST /api/push-test': (req, b) => { // Ausbilder: Test-Nachricht an einen oder alle Azubis, unabhängig von Schalter und Abwesenheit
     const k = konto(req); nurAdmin(k);
+    const test = {titel: 'Test-Nachricht', text: 'Die Push-Nachrichten der Azubi-Aufgaben kommen an.', tag: 'test'};
+    if (b.azubi === 'ich') return pushAbos(db.prepare('SELECT * FROM push_abos WHERE konto_id = ?').all(k.id), test);
     const d = daten(), ids = b.azubi ? [b.azubi] : d.azubis.map(a => a.id);
     pruefe(ids.every(id => d.azubis.some(a => a.id === id)), 400, 'Azubi unbekannt');
-    return pushAn(ids, {titel: 'Test-Nachricht', text: 'Die Push-Nachrichten der Azubi-Aufgaben kommen an.', tag: 'test'});
+    return pushAn(ids, test);
   },
   'POST /api/push-abo-loeschen': (req, b) => {
     const k = konto(req);

@@ -30,6 +30,7 @@ main{max-width:820px;margin:0 auto;padding:12px 12px 100px}
 .banner.rot{background:var(--rot-hell);border-color:var(--rot-dunkel)}
 .banner .knoepfe{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .vertretung{margin-top:6px;color:var(--orange)}
+.karte h3{font-size:17px;margin:18px 0 8px}
 .karte{background:var(--weiss);border-radius:10px;padding:16px;margin-bottom:12px;box-shadow:0 2px 12px rgba(0,0,0,.07)}
 .push-karte{border-left:6px solid var(--haus);background:var(--haus-hell)}.push-karte h2{margin-top:0}
 h2{font-size:19px;margin:4px 0 10px}
@@ -222,7 +223,7 @@ const leererZustand = () => ({
   abhaker: null, abhakerTag: null,  // wer heute abhaken darf (vom Server, mit Vertretung)
   konflikt: null,
 });
-const S = Object.assign(leererZustand(), {aenderung: 0, jahr: new Date().getFullYear(), abwAlle: false, tag: heute(), woche: montag(heute()), view: 'heute'});
+const S = Object.assign(leererZustand(), {aenderung: 0, jahr: new Date().getFullYear(), statJahr: new Date().getFullYear(), abwAlle: false, tag: heute(), woche: montag(heute()), view: 'heute'});
 const azubi = id => S.daten.azubis.find(a => a.id === id);
 const azubiName = id => azubi(id)?.name || '–';
 const aktiveAzubis = () => S.daten.azubis.filter(a => a.aktiv !== false);
@@ -472,7 +473,37 @@ function rVerlauf() {
     h += `<button class="tag ${kl}" data-act="zeige-tag" data-tag="${tag}"><span style="flex:1">${datumLang(tag)}</span>
       <span class="wert">${n} / ${liste.length}</span></button>`;
   }
-  $('#v-verlauf').innerHTML = h;
+  $('#v-verlauf').innerHTML = h + statistik();
+}
+
+// Statistik: Tage mit Aufgaben bis gestern, ab Rotationsbeginn bzw. erstem Haken. Ein Tag zählt für den, der an dem Tag
+// abhaken musste (Verantwortlicher oder Vertretung). 100 % = alle Aufgaben des Tages erledigt
+function statistik() {
+  const j = String(S.statJahr), gestern = plusTage(heute(), -1);
+  const ersterHaken = Object.keys(S.status).map(k => k.slice(0, 10)).sort()[0];
+  let von = j + '-01-01';
+  for (const x of [S.daten.rotation.start, ersterHaken]) if (x && x > von) von = x;
+  const bis = j + '-12-31' < gestern ? j + '-12-31' : gestern;
+  const pro = {}, wochen = {};
+  for (let d = von; d <= bis; d = plusTage(d, 1)) {
+    const liste = aufgabenFuer(d);
+    if (!liste.length) continue;
+    const n = liste.filter(a => erledigt(d, a.id)).length, voll = n === liste.length ? 1 : 0;
+    const mo = montag(d), wer = vertretung(d) || verantwortlich(mo).id;
+    if (wer) { const z = pro[wer] || (pro[wer] = {tage: 0, voll: 0}); z.tage++; z.voll += voll; }
+    const w = wochen[mo] || (wochen[mo] = {wer: verantwortlich(mo).id, tage: 0, voll: 0}); w.tage++; w.voll += voll;
+  }
+  const quote = z => Math.round(z.voll / z.tage * 100) + ' %';
+  const zeilen = S.daten.azubis.filter(a => pro[a.id]).map(a => `<tr><td>${esc(a.name)}</td><td class="z">${pro[a.id].tage}</td>
+    <td class="z">${pro[a.id].voll}</td><td class="z"><b>${quote(pro[a.id])}</b></td></tr>`).join('');
+  const wl = Object.keys(wochen).sort().reverse().map(mo => { const w = wochen[mo];
+    return `<button class="tag ${w.voll === w.tage ? 'voll' : w.voll ? 'teil' : 'null'}" data-act="stat-woche" data-mo="${mo}">
+      <span style="flex:1">KW ${kw(mo)} · ${esc(azubiName(w.wer))}</span><span class="wert">${w.voll} / ${w.tage} Tage</span></button>`; }).join('');
+  return `<div class="karte" id="statistik"><div class="datumnav"><button data-act="stat-jahr" data-d="-1" aria-label="Vorjahr">◀</button>
+      <div class="titel">Statistik ${j}</div><button data-act="stat-jahr" data-d="1" aria-label="Folgejahr">▶</button></div>
+    ${zeilen ? `<table class="auswertung"><tr><th>Verantwortlich</th><th class="z">Tage</th><th class="z">100 %</th><th class="z">Quote</th></tr>${zeilen}</table>
+      <p class="hinweis">Tage mit Aufgaben bis gestern. „100 %“ = an dem Tag alles erledigt. Tage mit Vertretung zählen für die Vertretung.</p>
+      <h3>Wochen</h3>${wl}` : '<p class="hinweis">Für dieses Jahr gibt es noch keine abgeschlossenen Tage.</p>'}</div>`;
 }
 
 function rAufgaben() {
@@ -568,12 +599,14 @@ function rEinst() {
     <label class="feld"><input type="checkbox" id="push-an" style="width:auto;min-height:0" ${S.daten.push ? 'checked' : ''}> Push-Nachrichten an die Azubis senden</label>
     <p class="hinweis">Um 7:30 Uhr, was heute ansteht. Sofort, wenn eine Aufgabe für heute dazukommt. Um 15 Uhr, was noch offen ist.
     Nur Mo bis Fr und nur an Azubis, die nicht in der Schule, im Urlaub oder krank sind. Jeder Azubi muss die Nachrichten auf seinem Handy selbst erlauben.</p>
+    <h3>Auf diesem Handy</h3><div id="push-box"></div><p class="hinweis push-meldung"></p>
     <label class="feld" for="push-test-an">Test-Nachricht senden an</label>
-    <select id="push-test-an"><option value="">Alle Azubis</option>${aktiveAzubis().map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select>
+    <select id="push-test-an"><option value="">Alle Azubis</option>${aktiveAzubis().map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}
+      <option value="ich">Mich selbst (${esc(konto().benutzer)})</option></select>
     <button data-act="push-test" style="width:100%;margin-top:8px">Test-Nachricht senden</button><p id="push-test-meldung" class="hinweis"></p></div>`;
   if (r === 'azubi') h += `<div class="karte"><h2>Push-Nachrichten</h2><div id="push-box"></div><p class="hinweis push-meldung"></p></div>`;
   $('#v-einst').innerHTML = h;
-  if (r === 'azubi') pushBox();
+  pushBox();
 }
 
 // ---------- Neue Version ----------
@@ -608,10 +641,11 @@ async function pushBox() {
     let abo = null; try { abo = await pushAbo(); } catch (e) { /* kein Abo */ }
     h = abo && Notification.permission === 'granted'
       ? '<p>✓ Push-Nachrichten sind auf diesem Handy an.</p><button data-act="push-aus" style="width:100%">Auf diesem Handy ausschalten</button>'
-      : `<p class="hinweis">Um 7:30 Uhr, was heute ansteht, sofort bei einer neuen Aufgabe für heute und um 15 Uhr, was noch offen ist.</p>
+      : `<p class="hinweis">${rolle() === 'admin' ? 'Du bekommst eine Nachricht, sobald alle Aufgaben des Tages erledigt sind.'
+        : 'Um 7:30 Uhr, was heute ansteht, sofort bei einer neuen Aufgabe für heute und um 15 Uhr, was noch offen ist.'}</p>
         <button class="haupt" data-act="push-ein" style="width:100%">Push-Nachrichten erlauben</button>`;
   }
-  if (!S.daten.push) h = '<p class="hinweis">Der Ausbilder hat die Push-Nachrichten zurzeit ausgeschaltet.</p>' + h;
+  if (!S.daten.push && rolle() !== 'admin') h = '<p class="hinweis">Der Ausbilder hat die Push-Nachrichten zurzeit ausgeschaltet.</p>' + h;
   const box = $('#push-box'); if (box) box.innerHTML = h;
 }
 // Karte oben auf „Heute“, bis Push an ist. „Später“ blendet sie für 2 Tage aus, keine Obergrenze
@@ -897,6 +931,8 @@ document.addEventListener('click', async e => {
     case 'abw': dlgAbw(d.id); break;
     case 'abw-alle': S.abwAlle = !S.abwAlle; render(); break;
     case 'jahr': S.jahr += +d.d; render(); break;
+    case 'stat-jahr': S.statJahr += +d.d; render(); break;
+    case 'stat-woche': S.woche = d.mo; render(); scrollTo(0, 0); break;
     case 'hoch': case 'runter': {
       const i = +d.i, j = d.act === 'hoch' ? i - 1 : i + 1, az = S.daten.azubis;
       [az[i], az[j]] = [az[j], az[i]]; markDirty(); break;
@@ -937,7 +973,8 @@ document.addEventListener('click', async e => {
       const m = $('#push-test-meldung'); m.textContent = 'Wird gesendet …';
       try {
         const r = await API.req('POST', '/api/push-test', {azubi: $('#push-test-an').value});
-        m.textContent = !r.geraete ? 'Kein Handy angemeldet. Der Azubi muss die Push-Nachrichten erst in seinen Einstellungen erlauben.'
+        m.textContent = !r.geraete ? ($('#push-test-an').value === 'ich' ? 'Auf keinem Handy erlaubt. Oben unter „Auf diesem Handy“ einschalten.'
+            : 'Kein Handy angemeldet. Der Azubi muss die Push-Nachrichten erst in seinen Einstellungen erlauben.')
           : `An ${r.geraete === 1 ? '1 Handy' : r.geraete + ' Handys'} gesendet, ${r.angenommen} vom Push-Dienst angenommen.`;
       } catch (err) { m.textContent = err.message; }
       break;
@@ -988,7 +1025,7 @@ document.addEventListener('change', async e => {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') Sync.lauf(); });
   setInterval(() => Sync.lauf(), 3 * 60 * 1000);
   // Push-Anmeldung beim Start auffrischen, falls der Server sie verloren hat
-  if (rolle() === 'azubi' && pushMoeglich() && Notification.permission === 'granted')
+  if (rolle() && pushMoeglich() && Notification.permission === 'granted')
     pushAbo().then(a => a && API.req('POST', '/api/push-abo', {abo: a.toJSON()})).catch(() => {});
 })();
 </script>
