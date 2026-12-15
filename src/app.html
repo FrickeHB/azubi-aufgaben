@@ -30,6 +30,7 @@ main{max-width:820px;margin:0 auto;padding:12px 12px 100px}
 .banner.rot{background:var(--rot-hell);border-color:var(--rot-dunkel)}
 .banner .knoepfe{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .karte{background:var(--weiss);border-radius:10px;padding:16px;margin-bottom:12px;box-shadow:0 2px 12px rgba(0,0,0,.07)}
+.push-karte{border-left:6px solid var(--haus);background:var(--haus-hell)}.push-karte h2{margin-top:0}
 h2{font-size:19px;margin:4px 0 10px}
 button,.knopf{font:inherit;min-height:48px;padding:10px 16px;border-radius:8px;border:1px solid var(--linie);background:#fff;color:var(--text);cursor:pointer}
 button.haupt{background:var(--haus);border-color:var(--haus);color:#fff;font-weight:600}
@@ -397,7 +398,7 @@ function rHeute() {
   const liste = aufgabenFuer(tag);
   const ueber = tag === heute() ? ueberfaellig(tag) : [];
   const fertig = liste.filter(a => erledigt(tag, a.id)).length;
-  let h = '';
+  let h = admin ? '' : `<div id="push-karte">${S.pushKarte || ''}</div>`; // letzter Stand, damit nichts flackert
   if (admin) h += `<div class="datumnav"><button data-act="tag" data-d="-1" aria-label="Vortag">◀</button>
     <div class="titel">${datumLang(tag)}${tag === heute() ? ' (heute)' : ''}</div>
     <button data-act="tag" data-d="1" aria-label="Folgetag">▶</button></div>
@@ -412,6 +413,7 @@ function rHeute() {
   if (ueber.length) h += `<h2>Überfällig</h2>` + ueber.map(a => taskHtml(a, a.datum, ' · fällig am ' + datumKurz(a.datum))).join('');
   if (liste.length) h += `<h2>Aufgaben</h2>` + liste.map(a => taskHtml(a, tag)).join('');
   $('#v-heute').innerHTML = h;
+  if (!admin) pushKarte();
 }
 
 function rVerlauf() {
@@ -527,7 +529,7 @@ function rEinst() {
     <label class="feld" for="push-test-an">Test-Nachricht senden an</label>
     <select id="push-test-an"><option value="">Alle Azubis</option>${aktiveAzubis().map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select>
     <button data-act="push-test" style="width:100%;margin-top:8px">Test-Nachricht senden</button><p id="push-test-meldung" class="hinweis"></p></div>`;
-  if (r === 'azubi') h += `<div class="karte"><h2>Push-Nachrichten</h2><div id="push-box"></div><p id="push-meldung" class="hinweis"></p></div>`;
+  if (r === 'azubi') h += `<div class="karte"><h2>Push-Nachrichten</h2><div id="push-box"></div><p class="hinweis push-meldung"></p></div>`;
   $('#v-einst').innerHTML = h;
   if (r === 'azubi') pushBox();
 }
@@ -556,6 +558,25 @@ async function pushBox() {
   }
   if (!S.daten.push) h = '<p class="hinweis">Der Ausbilder hat die Push-Nachrichten zurzeit ausgeschaltet.</p>' + h;
   const box = $('#push-box'); if (box) box.innerHTML = h;
+}
+// Karte oben auf „Heute“, bis Push an ist. „Später“ blendet sie für 2 Tage aus, keine Obergrenze
+async function pushKarte() {
+  const box = $('#push-karte'); if (!box) return;
+  let h = '';
+  if (+(LS.get('push_spaeter') || 0) > Date.now()) h = '';
+  else if (istIos() && !installiert()) h = `<div class="karte push-karte"><h2>Push-Nachrichten einschalten</h2>
+    <p>Damit du morgens siehst, was ansteht, und von neuen Aufgaben erfährst: in Safari auf „Teilen“ tippen, dann „Zum Home-Bildschirm“.
+    Danach die App über das neue Symbol öffnen, anmelden und hier auf „Einschalten“ tippen.</p>
+    <div class="dlg-knoepfe"><button data-act="push-spaeter">Später</button></div></div>`;
+  else if (pushMoeglich() && Notification.permission !== 'denied') {
+    let abo = null; try { abo = await pushAbo(); } catch (e) { /* kein Abo */ }
+    if (!(abo && Notification.permission === 'granted')) h = `<div class="karte push-karte"><h2>Push-Nachrichten einschalten</h2>
+      <p>Du bekommst morgens, was heute ansteht, und eine Nachricht bei neuen Aufgaben.</p>
+      <div class="dlg-knoepfe"><button data-act="push-spaeter">Später</button><button class="haupt" data-act="push-ein">Einschalten</button></div>
+      <p class="hinweis push-meldung"></p></div>`;
+  }
+  S.pushKarte = h;
+  const b = $('#push-karte'); if (b && b.innerHTML !== h) b.innerHTML = h;
 }
 const b64uBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function pushEin() {
@@ -850,8 +871,12 @@ document.addEventListener('click', async e => {
         if (abo) await abo.unsubscribe().catch(() => {}); }
       await abmeldenLokal(); break;
     case 'push-ein':
-      try { await pushEin(); render(); } catch (err) { $('#push-meldung').textContent = err.offline ? 'Keine Verbindung zum Server, bitte später noch einmal.' : err.message; }
+      try { await pushEin(); render(); } catch (err) {
+        const m = b.closest('.karte')?.querySelector('.push-meldung');
+        if (m) m.textContent = err.offline ? 'Keine Verbindung zum Server, bitte später noch einmal.' : err.message;
+      }
       break;
+    case 'push-spaeter': LS.set('push_spaeter', String(Date.now() + 2 * 864e5)); render(); break;
     case 'push-test': {
       const m = $('#push-test-meldung'); m.textContent = 'Wird gesendet …';
       try {
