@@ -520,7 +520,53 @@ function rEinst() {
   if (r === 'admin') h += `<div class="karte"><h2>Sicherung</h2><p class="hinweis">Alle Daten als Textdatei herunterladen oder eine Sicherung zurückspielen. Der Server sichert zusätzlich jeden Tag selbst.</p>
     <div class="dlg-knoepfe"><button data-act="export">Sicherung herunterladen</button><button data-act="import">Sicherung einspielen</button></div>
     <input type="file" id="importdatei" accept=".txt,.json" class="versteckt"></div>`;
+  if (r === 'admin') h += `<div class="karte"><h2>Push-Nachrichten</h2>
+    <label class="feld"><input type="checkbox" id="push-an" style="width:auto;min-height:0" ${S.daten.push ? 'checked' : ''}> Push-Nachrichten an die Azubis senden</label>
+    <p class="hinweis">Um 7:30 Uhr, was heute ansteht. Sofort, wenn eine Aufgabe für heute dazukommt. Um 15 Uhr, was noch offen ist.
+    Nur Mo bis Fr und nur an Azubis, die nicht in der Schule, im Urlaub oder krank sind. Jeder Azubi muss die Nachrichten auf seinem Handy selbst erlauben.</p>
+    <label class="feld" for="push-test-an">Test-Nachricht senden an</label>
+    <select id="push-test-an"><option value="">Alle Azubis</option>${aktiveAzubis().map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select>
+    <button data-act="push-test" style="width:100%;margin-top:8px">Test-Nachricht senden</button><p id="push-test-meldung" class="hinweis"></p></div>`;
+  if (r === 'azubi') h += `<div class="karte"><h2>Push-Nachrichten</h2><div id="push-box"></div><p id="push-meldung" class="hinweis"></p></div>`;
   $('#v-einst').innerHTML = h;
+  if (r === 'azubi') pushBox();
+}
+
+// ---------- Push-Nachrichten (nur Azubis) ----------
+const pushMoeglich = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const istIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const installiert = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+async function pushAbo() {
+  if (!pushMoeglich()) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+async function pushBox() {
+  let h;
+  if (istIos() && !installiert()) h = `<p>Auf dem iPhone gehen Push-Nachrichten nur, wenn die App auf dem Home-Bildschirm liegt:
+    in Safari auf „Teilen“ tippen, dann „Zum Home-Bildschirm“. Danach die App über das neue Symbol öffnen und hier erlauben.</p>`;
+  else if (!pushMoeglich()) h = '<p>Dieser Browser kann keine Push-Nachrichten empfangen.</p>';
+  else if (Notification.permission === 'denied') h = '<p>Push-Nachrichten sind für diese App blockiert. Das lässt sich nur in den Einstellungen des Handys wieder erlauben.</p>';
+  else {
+    let abo = null; try { abo = await pushAbo(); } catch (e) { /* kein Abo */ }
+    h = abo && Notification.permission === 'granted'
+      ? '<p>✓ Push-Nachrichten sind auf diesem Handy an.</p><button data-act="push-aus" style="width:100%">Auf diesem Handy ausschalten</button>'
+      : `<p class="hinweis">Um 7:30 Uhr, was heute ansteht, sofort bei einer neuen Aufgabe für heute und um 15 Uhr, was noch offen ist.</p>
+        <button class="haupt" data-act="push-ein" style="width:100%">Push-Nachrichten erlauben</button>`;
+  }
+  if (!S.daten.push) h = '<p class="hinweis">Der Ausbilder hat die Push-Nachrichten zurzeit ausgeschaltet.</p>' + h;
+  const box = $('#push-box'); if (box) box.innerHTML = h;
+}
+const b64uBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function pushEin() {
+  if (await Notification.requestPermission() !== 'granted') throw new Error('Push-Nachrichten wurden nicht erlaubt.');
+  const reg = await navigator.serviceWorker.ready;
+  const schluessel = b64uBytes((await API.req('GET', '/api/push-schluessel')).schluessel);
+  let abo = await reg.pushManager.getSubscription();
+  const alt = abo?.options?.applicationServerKey;
+  if (abo && alt && new Uint8Array(alt).join() !== schluessel.join()) { await abo.unsubscribe(); abo = null; } // anderer Server-Schlüssel
+  abo = abo || await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: schluessel});
+  await API.req('POST', '/api/push-abo', {abo: abo.toJSON()});
 }
 
 function rLogin() {
@@ -799,8 +845,27 @@ document.addEventListener('click', async e => {
     case 'abmelden':
       if (S.dirty || offeneZahl()) { if (!await frage('Es sind noch nicht alle Änderungen gespeichert. Trotzdem abmelden? Sie gehen dann verloren.', 'Abmelden', true)) break; }
       else if (!await frage('Von diesem Gerät abmelden?', 'Abmelden', true)) break;
-      API.req('POST', '/api/logout').catch(() => {});
+      { let abo = null; try { abo = await pushAbo(); } catch (err) { /* egal */ }
+        await API.req('POST', '/api/logout', abo ? {endpoint: abo.endpoint} : undefined).catch(() => {});
+        if (abo) await abo.unsubscribe().catch(() => {}); }
       await abmeldenLokal(); break;
+    case 'push-ein':
+      try { await pushEin(); render(); } catch (err) { $('#push-meldung').textContent = err.offline ? 'Keine Verbindung zum Server, bitte später noch einmal.' : err.message; }
+      break;
+    case 'push-test': {
+      const m = $('#push-test-meldung'); m.textContent = 'Wird gesendet …';
+      try {
+        const r = await API.req('POST', '/api/push-test', {azubi: $('#push-test-an').value});
+        m.textContent = !r.geraete ? 'Kein Handy angemeldet. Der Azubi muss die Push-Nachrichten erst in seinen Einstellungen erlauben.'
+          : `An ${r.geraete === 1 ? '1 Handy' : r.geraete + ' Handys'} gesendet, ${r.angenommen} vom Push-Dienst angenommen.`;
+      } catch (err) { m.textContent = err.message; }
+      break;
+    }
+    case 'push-aus': {
+      const abo = await pushAbo().catch(() => null);
+      if (abo) { await API.req('POST', '/api/push-abo-loeschen', {endpoint: abo.endpoint}).catch(() => {}); await abo.unsubscribe().catch(() => {}); }
+      render(); break;
+    }
     case 'konflikt-server':
       S.dirty = false; S.konflikt = null; S.datenVersion = -1; $('#banner').innerHTML = ''; Sync.lauf(); break;
     case 'konflikt-geraet':
@@ -818,6 +883,7 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('change', async e => {
   const t = e.target;
+  if (t.id === 'push-an') { S.daten.push = t.checked; markDirty(); }
   if (t.dataset.act === 'woche-wahl') { if (t.value) S.daten.wochen[t.dataset.mo] = t.value; else delete S.daten.wochen[t.dataset.mo]; markDirty(); }
   if (t.id === 'importdatei' && t.files[0]) {
     try {
@@ -840,6 +906,9 @@ document.addEventListener('change', async e => {
   addEventListener('online', () => Sync.lauf());
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') Sync.lauf(); });
   setInterval(() => Sync.lauf(), 3 * 60 * 1000);
+  // Push-Anmeldung beim Start auffrischen, falls der Server sie verloren hat
+  if (rolle() === 'azubi' && pushMoeglich() && Notification.permission === 'granted')
+    pushAbo().then(a => a && API.req('POST', '/api/push-abo', {abo: a.toJSON()})).catch(() => {});
 })();
 </script>
 </body>

@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const {DatabaseSync} = require('node:sqlite');
+const push = require('./push');
 
 const PORT = +(process.env.PORT || 8790);
 const DBPFAD = process.env.DB || path.join(__dirname, 'data', 'azubi.db');
@@ -13,6 +14,12 @@ const ORIGINS = (process.env.ORIGINS || 'https://frickehb.github.io').split(',')
 const SICHERUNG = process.env.SICHERUNG_ORDNER || path.join(path.dirname(DBPFAD), 'sicherung');
 const CODEDATEI = path.join(path.dirname(DBPFAD), 'einrichtungscode.txt');
 const SITZUNG_TAGE = 180;
+// Push-Zeiten (Morgen: was heute ansteht, Nachmittag: was noch offen ist). PUSH_TEST_ZIEL, PUSH_TAKT_MS, PUSH_ALLE_TAGE nur für Tests
+const PUSH_MORGEN = process.env.PUSH_MORGEN || '07:30';
+const PUSH_NACHMITTAG = process.env.PUSH_NACHMITTAG || '15:00';
+const PUSH_TEST_ZIEL = process.env.PUSH_TEST_ZIEL || '';
+const PUSH_ALLE_TAGE = process.env.PUSH_ALLE_TAGE === '1';
+const PUSH_SUB = 'https://frickehb.github.io/azubi-aufgaben/';
 
 fs.mkdirSync(path.dirname(DBPFAD), {recursive: true});
 const db = new DatabaseSync(DBPFAD);
@@ -23,7 +30,9 @@ CREATE TABLE IF NOT EXISTS konten (id TEXT PRIMARY KEY, benutzer TEXT UNIQUE COL
 CREATE TABLE IF NOT EXISTS sitzungen (hash TEXT PRIMARY KEY, konto_id TEXT NOT NULL REFERENCES konten(id) ON DELETE CASCADE, ablauf INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS status (k TEXT PRIMARY KEY, datum TEXT NOT NULL, v TEXT NOT NULL, t INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS abw (id TEXT PRIMARY KEY, v TEXT NOT NULL, t INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS krank (id TEXT PRIMARY KEY, v TEXT NOT NULL, t INTEGER NOT NULL);`);
+CREATE TABLE IF NOT EXISTS krank (id TEXT PRIMARY KEY, v TEXT NOT NULL, t INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS push_abos (endpoint TEXT PRIMARY KEY, konto_id TEXT NOT NULL REFERENCES konten(id) ON DELETE CASCADE,
+  p256dh TEXT NOT NULL, auth TEXT NOT NULL, erstellt TEXT NOT NULL);`);
 
 // ---------- Hilfen ----------
 const pad = n => String(n).padStart(2, '0');
@@ -61,6 +70,79 @@ function verantwortlich(mo, d = daten()) {
   if (!liste.length || !d.rotation?.start) return null;
   const n = Math.floor(Math.round((ausIso(mo) - ausIso(d.rotation.start)) / 864e5) / 7);
   return liste[((n % liste.length) + liste.length) % liste.length].id;
+}
+
+// ---------- Push-Nachrichten ----------
+function vapid() { let v = kvGet('vapid'); if (!v) { v = push.vapidErzeugen(); kvSet('vapid', v); } return v; }
+// Fällige Aufgaben eines Tages: gleiche Regel wie aufgabenFuer() in der App
+function faelligAm(d, tag) {
+  const wt = wochentag(tag);
+  return d.aufgaben.filter(a => a.aktiv !== false && (a.art === 'einmalig' ? a.datum === tag : (a.tage || [1, 2, 3, 4, 5]).includes(wt) && (!a.ab || a.ab <= tag)));
+}
+const erledigtAm = (tag, id) => { const r = db.prepare('SELECT v FROM status WHERE k = ?').get(tag + '|' + id); return !!(r && JSON.parse(r.v).e); };
+// Überfällige einmalige Aufgaben zuerst, dann die des Tages
+function anstehend(d, tag, nurOffene) {
+  const ueber = d.aufgaben.filter(a => a.aktiv !== false && a.art === 'einmalig' && a.datum < tag && !erledigtAm(a.datum, a.id));
+  return [...ueber, ...faelligAm(d, tag).filter(a => !nurOffene || !erledigtAm(tag, a.id))];
+}
+// Aktive Azubis ohne Berufsschule, Urlaub oder Krankmeldung an diesem Tag
+function anwesend(d, tag) {
+  const weg = [...db.prepare('SELECT v FROM abw').all(), ...db.prepare('SELECT v FROM krank').all()].map(r => JSON.parse(r.v))
+    .filter(x => !x.geloescht && tag >= x.von && tag <= x.bis && (!x.tage?.length || x.tage.includes(wochentag(tag))));
+  return d.azubis.filter(a => a.aktiv !== false && !weg.some(x => x.azubi === a.id)).map(a => a.id);
+}
+const arbeitstag = tag => PUSH_ALLE_TAGE || wochentag(tag) <= 5;
+const titelListe = l => { const t = l.map(a => a.titel).join(', '); return t.length > 300 ? t.slice(0, 297) + '…' : t; };
+const anzahl = n => n === 1 ? '1 Aufgabe' : n + ' Aufgaben';
+
+// Gibt zurück, wie viele Handys angeschrieben wurden und wie viele der Push-Dienst angenommen hat
+async function pushAn(azubiIds, nachricht) {
+  const ergebnis = {geraete: 0, angenommen: 0};
+  if (!azubiIds.length) return ergebnis;
+  const abos = db.prepare(`SELECT p.* FROM push_abos p JOIN konten k ON k.id = p.konto_id
+    WHERE k.aktiv = 1 AND k.rolle = 'azubi' AND k.azubi_id IN (${azubiIds.map(() => '?').join(',')})`).all(...azubiIds);
+  ergebnis.geraete = abos.length;
+  await Promise.all(abos.map(async a => {
+    try {
+      const s = await push.senden(a, nachricht, vapid(), PUSH_SUB);
+      if (s >= 200 && s < 300) ergebnis.angenommen++;
+      if (s === 404 || s === 410) db.prepare('DELETE FROM push_abos WHERE endpoint = ?').run(a.endpoint);
+      else if (s >= 300) console.error('Push abgelehnt', s, new URL(a.endpoint).host);
+    } catch (e) { console.error('Push fehlgeschlagen', e.message); }
+  }));
+  return ergebnis;
+}
+
+// Neue Aufgabe für heute: an den Zuständigen, wenn er da ist, sonst an alle Anwesenden
+function pushNeueAufgaben(alt, neu) {
+  const tag = heute();
+  if (!neu.push || !arbeitstag(tag)) return;
+  const vorher = new Set(faelligAm(alt, tag).map(a => a.id));
+  const neue = faelligAm(neu, tag).filter(a => !vorher.has(a.id) && !erledigtAm(tag, a.id));
+  if (!neue.length) return;
+  const da = anwesend(neu, tag), ziel = new Map();
+  for (const a of neue) for (const id of (a.zustaendig && da.includes(a.zustaendig) ? [a.zustaendig] : da)) ziel.set(id, [...(ziel.get(id) || []), a]);
+  for (const [id, l] of ziel) {
+    pushAn([id], {titel: l.length === 1 ? 'Neue Aufgabe für heute' : `${l.length} neue Aufgaben für heute`, text: titelListe(l), tag: 'neu'})
+      .catch(e => console.error(e));
+  }
+}
+
+// Morgens und nachmittags je einmal am Tag (bis 3 Stunden nach der Uhrzeit, falls der Server kurz aus war)
+function erinnern() {
+  const jetzt = new Date(), tag = iso(jetzt), min = jetzt.getHours() * 60 + jetzt.getMinutes();
+  const d = daten();
+  if (!d.push) return;
+  for (const [art, zeit] of [['morgen', PUSH_MORGEN], ['nachmittag', PUSH_NACHMITTAG]]) {
+    const [h, m] = zeit.split(':').map(Number), start = h * 60 + m;
+    if (min < start || min >= start + 180 || kvGet('pushGesendet_' + art) === tag) continue;
+    kvSet('pushGesendet_' + art, tag);
+    if (!arbeitstag(tag)) continue;
+    const l = anstehend(d, tag, art === 'nachmittag');
+    if (!l.length) continue;
+    const titel = art === 'morgen' ? 'Heute steht an' : 'Noch offen heute';
+    pushAn(anwesend(d, tag), {titel, text: `${anzahl(l.length)}: ${titelListe(l)}`, tag: art}).catch(e => console.error(e));
+  }
 }
 
 // Einrichtungscode: solange es kein Admin-Konto gibt, liegt ein Einmal-Code in einer Datei auf dem Server
@@ -157,8 +239,10 @@ const ROUTEN = {
     pruefe(k.aktiv, 403, 'Dieses Konto ist gesperrt');
     return sitzungAnlegen(k);
   },
-  'POST /api/logout': req => {
+  'POST /api/logout': (req, b) => {
     const tok = (req.headers.authorization || '').replace(/^Bearer /, '');
+    const s = db.prepare('SELECT konto_id FROM sitzungen WHERE hash = ?').get(sha(tok));
+    if (s && b.endpoint) db.prepare('DELETE FROM push_abos WHERE endpoint = ? AND konto_id = ?').run(String(b.endpoint), s.konto_id);
     db.prepare('DELETE FROM sitzungen WHERE hash = ?').run(sha(tok));
     return {ok: true};
   },
@@ -167,9 +251,10 @@ const ROUTEN = {
     const k = konto(req); nurAdmin(k);
     pruefe(b.daten && Array.isArray(b.daten.azubis) && Array.isArray(b.daten.aufgaben), 400, 'Daten ungültig');
     if (!b.erzwingen && b.version !== datenVersion()) throw Object.assign(new Fehler(409, 'Anderer Stand auf dem Server'), {extra: {version: datenVersion()}});
-    const v = datenVersion() + 1;
+    const v = datenVersion() + 1, alt = daten();
     b.daten.geaendert = new Date().toISOString();
     kvSet('daten', b.daten); kvSet('datenVersion', v);
+    pushNeueAufgaben(alt, b.daten);
     return {version: v};
   },
   'POST /api/status': (req, b) => {
@@ -251,6 +336,31 @@ const ROUTEN = {
     db.prepare('DELETE FROM sitzungen WHERE konto_id = ? AND hash != ?').run(k.id, sha(tok));
     return {ok: true};
   },
+  'GET /api/push-schluessel': () => ({schluessel: vapid().oeffentlich}),
+  'POST /api/push-abo': (req, b) => { // Azubi meldet ein Handy für Push-Nachrichten an
+    const k = konto(req);
+    pruefe(k.rolle === 'azubi' && k.azubi_id, 403, 'Nur für Azubi-Konten');
+    const a = b.abo || {}, ep = String(a.endpoint || ''), p = String(a.keys?.p256dh || ''), au = String(a.keys?.auth || '');
+    pruefe(ep.length < 1000 && push.zielErlaubt(ep, PUSH_TEST_ZIEL), 400, 'Push-Adresse nicht erlaubt');
+    pruefe(Buffer.from(p, 'base64url').length === 65 && Buffer.from(au, 'base64url').length === 16, 400, 'Push-Schlüssel ungültig');
+    db.prepare(`INSERT INTO push_abos (endpoint, konto_id, p256dh, auth, erstellt) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(endpoint) DO UPDATE SET konto_id = excluded.konto_id, p256dh = excluded.p256dh, auth = excluded.auth`)
+      .run(ep, k.id, p, au, new Date().toISOString());
+    // höchstens 5 Geräte je Konto, ältere fallen weg
+    db.prepare('DELETE FROM push_abos WHERE konto_id = ? AND endpoint NOT IN (SELECT endpoint FROM push_abos WHERE konto_id = ? ORDER BY erstellt DESC LIMIT 5)').run(k.id, k.id);
+    return {ok: true};
+  },
+  'POST /api/push-test': (req, b) => { // Ausbilder: Test-Nachricht an einen oder alle Azubis, unabhängig von Schalter und Abwesenheit
+    const k = konto(req); nurAdmin(k);
+    const d = daten(), ids = b.azubi ? [b.azubi] : d.azubis.map(a => a.id);
+    pruefe(ids.every(id => d.azubis.some(a => a.id === id)), 400, 'Azubi unbekannt');
+    return pushAn(ids, {titel: 'Test-Nachricht', text: 'Die Push-Nachrichten der Azubi-Aufgaben kommen an.', tag: 'test'});
+  },
+  'POST /api/push-abo-loeschen': (req, b) => {
+    const k = konto(req);
+    db.prepare('DELETE FROM push_abos WHERE endpoint = ? AND konto_id = ?').run(String(b.endpoint || ''), k.id);
+    return {ok: true};
+  },
   'GET /api/gesund': () => ({ok: true, einrichtung: fs.existsSync(CODEDATEI)}),
   // Für das Dropdown bei der Anmeldung: aktive Konten ohne Anmeldung abrufbar (vom Nutzer so gewünscht, Namen sind damit öffentlich)
   'GET /api/benutzer': () => {
@@ -270,6 +380,11 @@ const server = http.createServer((req, res) => {
   if (origin && ORIGINS.includes(origin)) Object.assign(kopf, {'Access-Control-Allow-Origin': origin, 'Vary': 'Origin',
     'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS', 'Access-Control-Max-Age': '600'});
   const senden = (code, body) => { res.writeHead(code, kopf); res.end(JSON.stringify(body)); };
+  const fehlerAntwort = e => {
+    if (e instanceof Fehler) return senden(e.code, {fehler: e.message, ...(e.extra || {})});
+    if (e instanceof SyntaxError) return senden(400, {fehler: 'Ungültige Anfrage'});
+    console.error(e); senden(500, {fehler: 'Serverfehler'});
+  };
   if (req.method === 'OPTIONS') return senden(204, {});
   let roh = '', zuGross = false;
   req.on('data', c => { roh += c; if (roh.length > 1e6) { zuGross = true; req.destroy(); } });
@@ -279,15 +394,13 @@ const server = http.createServer((req, res) => {
     if (!route) return senden(404, {fehler: 'Nicht gefunden'});
     try {
       const body = roh ? JSON.parse(roh) : {};
-      senden(200, route(req, body));
-    } catch (e) {
-      if (e instanceof Fehler) return senden(e.code, {fehler: e.message, ...(e.extra || {})});
-      if (e instanceof SyntaxError) return senden(400, {fehler: 'Ungültige Anfrage'});
-      console.error(e); senden(500, {fehler: 'Serverfehler'});
-    }
+      const r = route(req, body);
+      if (r instanceof Promise) r.then(x => senden(200, x), fehlerAntwort); else senden(200, r);
+    } catch (e) { fehlerAntwort(e); }
   });
 });
 
 einrichtungPruefen();
 sichern(); setInterval(sichern, 60 * 60e3);
+setInterval(erinnern, +(process.env.PUSH_TAKT_MS || 60e3));
 server.listen(PORT, () => console.log(`Azubi-Server auf Port ${PORT}, erlaubt: ${ORIGINS.join(', ')}`));

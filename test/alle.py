@@ -28,7 +28,10 @@ try:
             continue
         dbdir = OUT / 'db'
         shutil.rmtree(dbdir, ignore_errors=True)
-        env = {**os.environ, 'PORT': '8790', 'DB': str(dbdir / 'azubi.db'), 'ORIGINS': 'http://localhost:8765'}
+        # Push: Test-Empfänger erlaubt, Erinnerungen sofort fällig (Uhrzeit = jetzt), jeden Tag, Prüfung jede Sekunde
+        jetzt = time.strftime('%H:%M', time.localtime(time.time() - 60))
+        env = {**os.environ, 'PORT': '8790', 'DB': str(dbdir / 'azubi.db'), 'ORIGINS': 'http://localhost:8765',
+               'PUSH_TEST_ZIEL': 'http://127.0.0.1:8799/', 'PUSH_MORGEN': jetzt, 'PUSH_NACHMITTAG': jetzt, 'PUSH_ALLE_TAGE': '1', 'PUSH_TAKT_MS': '500'}
         log = open(OUT / f'server-{t.stem}.log', 'w')
         server = subprocess.Popen(['node', '--disable-warning=ExperimentalWarning', 'server/server.js'], env=env, stdout=log, stderr=subprocess.STDOUT)
         try:

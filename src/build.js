@@ -62,6 +62,18 @@ self.addEventListener('fetch', e => {
     const kopie = r.clone(); caches.open(CACHE).then(c => c.put(e.request, kopie)); return r;
   }).catch(() => caches.match(e.request).then(r => r || caches.match('index.html'))));
 });
+// Push-Nachricht vom Server anzeigen, Tippen öffnet die App
+self.addEventListener('push', e => {
+  let n = {};
+  try { n = e.data ? e.data.json() : {}; } catch (x) { n = {text: e.data ? e.data.text() : ''}; }
+  e.waitUntil(self.registration.showNotification(n.titel || 'Azubi-Aufgaben',
+    {body: n.text || '', icon: 'icon-192.png', badge: 'icon-192.png', tag: n.tag || 'azubi', renotify: true, lang: 'de'}));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({type: 'window', includeUncontrolled: true})
+    .then(l => l.length ? l[0].focus() : self.clients.openWindow('./')));
+});
 `);
 
 // Anleitung mit ausliefern, falls vorhanden
