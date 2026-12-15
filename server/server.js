@@ -254,10 +254,11 @@ const ROUTEN = {
   'GET /api/gesund': () => ({ok: true, einrichtung: fs.existsSync(CODEDATEI)}),
   // Für das Dropdown bei der Anmeldung: aktive Konten ohne Anmeldung abrufbar (vom Nutzer so gewünscht, Namen sind damit öffentlich)
   'GET /api/benutzer': () => {
-    const d = daten();
-    return db.prepare('SELECT * FROM konten WHERE aktiv = 1').all().map(k => ({
+    const d = daten(), alle = db.prepare('SELECT * FROM konten WHERE aktiv = 1').all();
+    const mehrAdmins = alle.filter(k => k.rolle === 'admin').length > 1; // dann Benutzername dazu, sonst zweimal „Ausbilder“
+    return alle.map(k => ({
       benutzer: k.benutzer, rolle: k.rolle,
-      anzeige: k.rolle === 'admin' ? 'Ausbilder' : (d.azubis.find(a => a.id === k.azubi_id)?.name || k.benutzer),
+      anzeige: k.rolle === 'admin' ? (mehrAdmins ? `Ausbilder (${k.benutzer})` : 'Ausbilder') :(d.azubis.find(a => a.id === k.azubi_id)?.name || k.benutzer),
     })).sort((a, b) => (a.rolle === b.rolle ? a.anzeige.localeCompare(b.anzeige, 'de') : a.rolle === 'admin' ? -1 : 1))
       .map(({benutzer, anzeige}) => ({benutzer, anzeige}));
   },

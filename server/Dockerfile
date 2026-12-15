@@ -1,6 +1,6 @@
 FROM node:24-alpine
 WORKDIR /app
-COPY server.js .
+COPY server.js admin-anlegen.js ./
 ENV NODE_ENV=production DB=/data/azubi.db SICHERUNG_ORDNER=/data/sicherung
 USER node
 EXPOSE 8790

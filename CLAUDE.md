@@ -28,6 +28,7 @@ Web-App mit kleinem eigenen API-Server, abgeleitet aus der Vorlage der Leihwagen
 - Passwörter als scrypt-Hash, Sitzungen als zufälliges Token (nur SHA-256-Hash in der DB), 180 Tage gültig, im Browser in `localStorage.sitzung`, Konto in `localStorage.konto`.
 - Bremse: 10 Fehlversuche je Benutzername oder Adresse in 15 Minuten, dann 429.
 - Ausbilder legt Azubi-Konten im Azubi-Dialog an (Anmeldename, Startpasswort, „Anmelden erlaubt“). Sperren oder neues Passwort beendet die Sitzungen des Kontos. Azubi löschen löscht sein Konto.
+- Weitere Ausbilder-Konten (gleiche Rechte) nur auf dem Server: `docker exec -i azubi-server node admin-anlegen.js Name`, Passwort über stdin. Im Dropdown dann „Ausbilder (Benutzername)“.
 - Konten nur online anlegen: der Server muss den Azubi in den Stammdaten schon kennen.
 - Endpunkte: `POST /api/einrichten`, `/api/login`, `/api/logout`, `GET /api/stand`, `GET /api/benutzer`, `PUT /api/daten` (nur Admin, Versionsnummer gegen Konflikte, `erzwingen`), `POST /api/status`, `/api/abw`, `/api/konto`, `/api/konto-loeschen`, `/api/passwort`, `GET /api/gesund`.
 - Server prüft beim Abhaken: Azubi-Konto, Verantwortlicher der Woche des Abhak-Zeitpunkts, Datum nicht in der Zukunft, Aufgabe existiert. Abgelehntes wird in der App gemeldet und aus der Warteschlange genommen.
