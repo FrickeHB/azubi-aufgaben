@@ -182,8 +182,11 @@ const pruefe = (bed, code, text) => { if (!bed) throw new Fehler(code, text); };
 function konto(req) {
   const tok = (req.headers.authorization || '').replace(/^Bearer /, '');
   pruefe(tok, 401, 'Nicht angemeldet');
-  const s = db.prepare('SELECT k.* FROM sitzungen s JOIN konten k ON k.id = s.konto_id WHERE s.hash = ? AND s.ablauf > ?').get(sha(tok), Date.now());
+  const s = db.prepare('SELECT k.*, s.ablauf AS sitzung_ablauf FROM sitzungen s JOIN konten k ON k.id = s.konto_id WHERE s.hash = ? AND s.ablauf > ?').get(sha(tok), Date.now());
   pruefe(s && s.aktiv, 401, 'Bitte neu anmelden');
+  // Jede Benutzung verlängert die Sitzung wieder auf 180 Tage (höchstens einmal am Tag gespeichert)
+  const neu = Date.now() + SITZUNG_TAGE * 864e5;
+  if (neu - s.sitzung_ablauf > 864e5) db.prepare('UPDATE sitzungen SET ablauf = ? WHERE hash = ?').run(neu, sha(tok));
   return s;
 }
 const nurAdmin = k => pruefe(k.rolle === 'admin', 403, 'Nur für den Ausbilder');
